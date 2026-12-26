@@ -1,0 +1,690 @@
+class_name SubmarineController
+extends CharacterBody3D
+
+## First-person Cockpit 07 submarine controller:
+##   - 6-DOF underwater physics, hydrodynamic drag, ballast buoyancy, depth-hold, crush depth
+##   - Direct raycast interaction with all 30+ physical switches, buttons, knobs, levers & screens
+##   - Smooth pilot head-look (Right-Click drag OR Tab Crosshair mode) + Focus Zoom views (V / click screen)
+##   - Integrated CRT multi-camera rig, 3D active/passive sonar, and procedural cockpit audio
+
+@export var sea_surface_y: float = 0.0
+@export var max_forward_speed: float = 9.0
+@export var max_vertical_speed: float = 4.2
+@export var max_yaw_rate: float = 0.95
+
+var state := SubmarineState.new()
+
+var _cockpit: CockpitBuilder
+var _crt_rig: CrtCameraRig
+var _sonar: SonarSystem
+var _pilot_cam: Camera3D
+
+# Audio players
+var _sfx_switch: AudioStreamPlayer
+var _sfx_button: AudioStreamPlayer
+var _sfx_knob: AudioStreamPlayer
+var _sfx_ping: AudioStreamPlayer
+var _sfx_snap: AudioStreamPlayer
+var _sfx_alarm: AudioStreamPlayer
+var _ambience: AudioStreamPlayer
+
+# Head-look & focus camera state
+var _crosshair_mode: bool = false
+var _rmb_looking: bool = false
+var _head_yaw: float = 0.0
+var _head_pitch: float = -0.06
+var _focus_mode: String = "cockpit" # "cockpit", "crt", "sonar", "overhead"
+
+# Raycast interaction state
+var _hovered: CockpitInteractable
+var _dragging_ctrl: CockpitInteractable
+var _drag_accum: float = 0.0
+
+# Physics & telemetry
+var _yaw_vel: float = 0.0
+var _target_hold_y: float = -28.0
+var _alarm_timer: float = 0.0
+var _toast_timer: float = 0.0
+
+# Lightweight diegetic HUD (tooltip + toast + crosshair + mini controls bar)
+var _hud_layer: CanvasLayer
+var _crosshair_dot: ColorRect
+var _tooltip_panel: PanelContainer
+var _tooltip_label: Label
+var _toast_panel: PanelContainer
+var _toast_label: Label
+var _status_label: Label
+var _hud_hints_visible: bool = true
+var _hints_panel: PanelContainer
+
+
+func _ready() -> void:
+	collision_layer = 2
+	collision_mask = 1
+
+	# Submarine hull collision capsule so we collide smoothly with seafloor, rocks, and wrecks
+	if get_node_or_null("HullCollision") == null:
+		var cs := CollisionShape3D.new()
+		cs.name = "HullCollision"
+		var cap := CapsuleShape3D.new()
+		cap.radius = 1.65
+		cap.height = 4.8
+		cs.shape = cap
+		cs.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+		add_child(cs)
+
+	# Build Cockpit 07 geometry and all interactive controls
+	_cockpit = CockpitBuilder.new()
+	_cockpit.name = "Cockpit07"
+	add_child(_cockpit)
+	_cockpit.build(state, _toggle_or_set_focus)
+
+	# Pilot first-person eye camera inside the cockpit
+	_pilot_cam = Camera3D.new()
+	_pilot_cam.name = "PilotCamera"
+	_pilot_cam.position = Vector3(0.0, 0.02, 0.06)
+	_pilot_cam.fov = 68.0
+	_pilot_cam.near = 0.04
+	_pilot_cam.far = 420.0
+	_pilot_cam.current = true
+	add_child(_pilot_cam)
+
+	# Live multi-camera CRT monitor rig (4 switchable exterior cameras)
+	_crt_rig = CrtCameraRig.new()
+	_crt_rig.name = "CrtCameraRig"
+	add_child(_crt_rig)
+	_crt_rig.setup(state, _cockpit.crt_material, self)
+
+	# Live 3D active/passive sonar scanner
+	_sonar = SonarSystem.new()
+	_sonar.name = "SonarSystem"
+	add_child(_sonar)
+	_sonar.setup(state, _cockpit.sonar_material, self)
+
+	_setup_audio()
+	_build_hud()
+
+	state.sonar_ping_requested.connect(_on_sonar_ping)
+	state.photo_snap_requested.connect(_on_photo_snap)
+	state.status_toast.connect(_show_toast)
+
+	_target_hold_y = global_position.y
+	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+	_show_toast("COCKPIT 07 ONLINE — CLICK ANY SWITCH, OR PRESS TAB FOR CROSSHAIR LOOK")
+
+
+func _setup_audio() -> void:
+	_sfx_switch = _make_sfx("res://assets/audio/cockpit/switch_click.wav", -6.0)
+	_sfx_button = _make_sfx("res://assets/audio/cockpit/button_press.wav", -6.0)
+	_sfx_knob = _make_sfx("res://assets/audio/cockpit/knob_tick.wav", -8.0)
+	_sfx_ping = _make_sfx("res://assets/audio/cockpit/sonar_ping.wav", -5.0)
+	_sfx_snap = _make_sfx("res://assets/audio/cockpit/camera_snap.wav", -5.0)
+	_sfx_alarm = _make_sfx("res://assets/audio/cockpit/alarm_beep.wav", -9.0)
+
+	_ambience = AudioStreamPlayer.new()
+	var amb_stream := load("res://assets/audio/cockpit/sub_ambience.wav") as AudioStreamWAV
+	if amb_stream != null:
+		amb_stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		amb_stream.loop_begin = 0
+		amb_stream.loop_end = int(amb_stream.get_length() * amb_stream.mix_rate)
+		_ambience.stream = amb_stream
+	_ambience.volume_db = -14.0
+	add_child(_ambience)
+	_ambience.play()
+
+
+func _make_sfx(path: String, vol_db: float) -> AudioStreamPlayer:
+	var p := AudioStreamPlayer.new()
+	p.stream = load(path) as AudioStream
+	p.volume_db = vol_db
+	add_child(p)
+	return p
+
+
+func _play_control_sfx(tag: String) -> void:
+	var gain_db: float = linear_to_db(maxf(state.audio_level, 0.05))
+	match tag:
+		"switch":
+			_sfx_switch.volume_db = -5.0 + gain_db
+			_sfx_switch.play()
+		"button":
+			_sfx_button.volume_db = -5.0 + gain_db
+			_sfx_button.play()
+		"knob":
+			_sfx_knob.volume_db = -7.0 + gain_db
+			_sfx_knob.play()
+
+
+func _on_sonar_ping() -> void:
+	_sfx_ping.volume_db = -4.0 + linear_to_db(maxf(state.audio_level, 0.05))
+	_sfx_ping.play()
+
+
+func _on_photo_snap() -> void:
+	_sfx_snap.volume_db = -4.0 + linear_to_db(maxf(state.audio_level, 0.05))
+	_sfx_snap.play()
+
+
+func _toggle_or_set_focus(target: String) -> void:
+	if _focus_mode == target:
+		_focus_mode = "cockpit"
+	else:
+		_focus_mode = target
+	_head_yaw = 0.0
+	_head_pitch = -0.06
+	_show_toast("VIEW: %s" % _focus_mode.to_upper())
+
+
+func _cycle_focus_view() -> void:
+	var order: Array[String] = ["cockpit", "crt", "sonar", "overhead"]
+	var idx: int = order.find(_focus_mode)
+	_focus_mode = order[(idx + 1) % order.size()]
+	_head_yaw = 0.0
+	_head_pitch = -0.06
+	_show_toast("VIEW: %s" % _focus_mode.to_upper())
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey:
+		var ke := event as InputEventKey
+		if not ke.pressed or ke.echo:
+			return
+		match ke.keycode:
+			KEY_TAB:
+				_crosshair_mode = not _crosshair_mode
+				Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED if _crosshair_mode else Input.MOUSE_MODE_VISIBLE)
+				if _crosshair_dot != null:
+					_crosshair_dot.visible = _crosshair_mode
+				_show_toast("CROSSHAIR LOOK MODE" if _crosshair_mode else "FREE CURSOR MODE (RMB TO LOOK)")
+			KEY_ESCAPE:
+				if _focus_mode != "cockpit":
+					_focus_mode = "cockpit"
+				elif _crosshair_mode:
+					_crosshair_mode = false
+					Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+					if _crosshair_dot != null:
+						_crosshair_dot.visible = false
+			KEY_V:
+				_cycle_focus_view()
+			KEY_L:
+				state.floodlights_on = not state.floodlights_on
+				_play_control_sfx("switch")
+				_show_toast("FLOODLIGHTS: %s" % ("ON" if state.floodlights_on else "OFF"))
+			KEY_K:
+				state.aux_spot_on = not state.aux_spot_on
+				_play_control_sfx("switch")
+				_show_toast("AUX SPOTLIGHT: %s" % ("ON" if state.aux_spot_on else "OFF"))
+			KEY_N:
+				state.cycle_cabin_light()
+				_play_control_sfx("switch")
+			KEY_P:
+				state.request_sonar_ping()
+			KEY_F:
+				state.request_photo_snap()
+			KEY_M:
+				state.cycle_crt_mode()
+				_play_control_sfx("button")
+			KEY_1:
+				state.set_camera(0)
+				_play_control_sfx("button")
+			KEY_2:
+				state.set_camera(1)
+				_play_control_sfx("button")
+			KEY_3:
+				state.set_camera(2)
+				_play_control_sfx("button")
+			KEY_4:
+				state.set_camera(3)
+				_play_control_sfx("button")
+			KEY_SPACE:
+				state.trigger_all_stop()
+				_play_control_sfx("button")
+			KEY_H:
+				_hud_hints_visible = not _hud_hints_visible
+				if _hints_panel != null:
+					_hints_panel.visible = _hud_hints_visible
+			KEY_F9:
+				Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+				get_tree().change_scene_to_file("res://scenes/world/ocean_test.tscn")
+
+	elif event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_RIGHT:
+			_rmb_looking = mb.pressed
+		elif mb.button_index == MOUSE_BUTTON_LEFT:
+			if mb.pressed:
+				if _hovered != null:
+					if _hovered.kind == CockpitInteractable.ControlKind.LEVER:
+						_dragging_ctrl = _hovered
+						_drag_accum = 0.0
+					else:
+						var sfx_tag: String = _hovered.interact_click()
+						_play_control_sfx(sfx_tag)
+			else:
+				_dragging_ctrl = null
+		elif mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
+			if _hovered != null:
+				var sfx_tag: String = _hovered.interact_scroll(1)
+				if not sfx_tag.is_empty():
+					_play_control_sfx(sfx_tag)
+		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
+			if _hovered != null:
+				var sfx_tag: String = _hovered.interact_scroll(-1)
+				if not sfx_tag.is_empty():
+					_play_control_sfx(sfx_tag)
+
+	elif event is InputEventMouseMotion:
+		var mm := event as InputEventMouseMotion
+		if _dragging_ctrl != null:
+			_dragging_ctrl.interact_drag(-mm.relative.y * 0.0065)
+			_drag_accum += absf(mm.relative.y)
+			if _drag_accum > 24.0:
+				_drag_accum = 0.0
+				_play_control_sfx("knob")
+		elif _crosshair_mode or _rmb_looking:
+			if _focus_mode != "cockpit":
+				_focus_mode = "cockpit"
+			_head_yaw = clampf(_head_yaw - mm.relative.x * 0.0032, deg_to_rad(-72.0), deg_to_rad(72.0))
+			_head_pitch = clampf(_head_pitch - mm.relative.y * 0.0028, deg_to_rad(-44.0), deg_to_rad(42.0))
+
+
+func _physics_process(delta: float) -> void:
+	_update_driving_inputs(delta)
+	_update_underwater_physics(delta)
+	_update_systems_and_resources(delta)
+
+
+func _process(delta: float) -> void:
+	_update_pilot_camera(delta)
+	_update_cockpit_raycast()
+	_update_audio_and_hud(delta)
+
+
+func _update_driving_inputs(delta: float) -> void:
+	# Surge / Throttle (W/S or Up/Down smoothly adjusts physical throttle lever)
+	var fwd_in: float = 0.0
+	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
+		fwd_in += 1.0
+	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
+		fwd_in -= 1.0
+	if absf(fwd_in) > 0.01:
+		state.throttle_lever = clampf(state.throttle_lever + fwd_in * 0.85 * delta, -0.5, 1.0)
+		state.brake_hold = false
+
+	# Shift momentarily enables Overdrive while held? Let's keep physical Overdrive toggle OR hold Shift
+	var yaw_in: float = 0.0
+	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
+		yaw_in += 1.0
+	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
+		yaw_in -= 1.0
+
+	if state.strafe_enabled:
+		state.steer_strafe = lerpf(state.steer_strafe, -yaw_in, clampf(delta * 6.0, 0.0, 1.0))
+		state.steer_yaw = lerpf(state.steer_yaw, 0.0, clampf(delta * 6.0, 0.0, 1.0))
+	else:
+		state.steer_yaw = lerpf(state.steer_yaw, yaw_in, clampf(delta * 6.0, 0.0, 1.0))
+		state.steer_strafe = lerpf(state.steer_strafe, 0.0, clampf(delta * 6.0, 0.0, 1.0))
+
+	# Ballast Dive / Ascend (Q = Dive, E = Ascend)
+	var vert_in: float = 0.0
+	if Input.is_key_pressed(KEY_E):
+		vert_in += 1.0
+	if Input.is_key_pressed(KEY_Q):
+		vert_in -= 1.0
+
+	if absf(vert_in) > 0.01:
+		state.ballast_lever = lerpf(state.ballast_lever, vert_in, clampf(delta * 4.5, 0.0, 1.0))
+		state.depth_hold = false
+		state.emergency_blow = false
+		_target_hold_y = global_position.y
+	elif state.depth_hold:
+		state.ballast_lever = lerpf(state.ballast_lever, 0.0, clampf(delta * 5.0, 0.0, 1.0))
+	else:
+		# Allow manual ballast lever setting to remain if dragged, or gently settle when keyboard released
+		pass
+
+	state.steer_pitch = lerpf(state.steer_pitch, state.ballast_lever * 0.75, clampf(delta * 5.0, 0.0, 1.0))
+
+
+func _update_underwater_physics(delta: float) -> void:
+	var prop_ok: bool = state.is_propulsion_active()
+	var speed_mult: float = 1.0
+	if state.precision_mode:
+		speed_mult *= 0.40
+	if state.silent_running:
+		speed_mult *= 0.55
+	if state.overdrive_enabled or Input.is_key_pressed(KEY_SHIFT):
+		speed_mult *= 1.55
+
+	# Yaw rotation
+	var target_yaw_vel: float = state.steer_yaw * max_yaw_rate * (0.55 if state.precision_mode else 1.0)
+	if not prop_ok:
+		target_yaw_vel *= 0.25
+	var yaw_damp: float = 4.5 if state.heading_hold else 1.8
+	_yaw_vel = lerpf(_yaw_vel, target_yaw_vel, clampf(delta * yaw_damp, 0.0, 1.0))
+	rotate_y(_yaw_vel * delta)
+
+	# Forward & lateral thrust
+	var fwd_dir: Vector3 = -global_transform.basis.z
+	var right_dir: Vector3 = global_transform.basis.x
+	var desired_horiz := Vector3.ZERO
+	if prop_ok:
+		desired_horiz += fwd_dir * (state.throttle_lever * max_forward_speed * speed_mult)
+		desired_horiz += right_dir * (state.steer_strafe * max_forward_speed * 0.55 * speed_mult)
+
+	# Vertical buoyancy / ballast
+	var desired_vy: float = 0.0
+	if state.emergency_blow:
+		desired_vy = max_vertical_speed * 2.1
+	elif state.depth_hold:
+		desired_vy = clampf((_target_hold_y - global_position.y) * 1.4, -max_vertical_speed, max_vertical_speed)
+	else:
+		desired_vy = state.ballast_lever * max_vertical_speed * (0.55 if state.precision_mode else 1.0)
+
+	var desired_vel := Vector3(desired_horiz.x, desired_vy, desired_horiz.z)
+	var drag: float = 3.2 if state.brake_hold else 1.65
+	velocity = velocity.lerp(desired_vel, clampf(delta * drag, 0.0, 1.0))
+
+	# Never rise above the ocean surface
+	if global_position.y >= sea_surface_y - 2.2 and velocity.y > 0.0:
+		velocity.y = 0.0
+		global_position.y = minf(global_position.y, sea_surface_y - 2.2)
+		if state.emergency_blow:
+			state.emergency_blow = false
+			state.depth_hold = true
+			_target_hold_y = global_position.y
+			_show_toast("SURFACED — BALLAST TANKS VENTED")
+
+	var prev_speed: float = velocity.length()
+	move_and_slide()
+
+	# Detect solid collisions against seafloor/cliffs/wrecks for realistic hull feedback
+	if get_slide_collision_count() > 0 and prev_speed > 2.8:
+		var dmg: float = clampf((prev_speed - 2.5) * 2.4, 1.0, 12.0)
+		state.hull_pct = maxf(0.0, state.hull_pct - dmg)
+		_show_toast("HULL IMPACT! INTEGRITY %d%%" % roundi(state.hull_pct))
+		if not _sfx_alarm.playing:
+			_sfx_alarm.play()
+
+	# Update telemetry
+	state.depth_m = maxf(0.0, sea_surface_y - global_position.y)
+	state.speed_mps = Vector2(velocity.x, velocity.z).length()
+	state.vertical_speed_mps = velocity.y
+	state.heading_deg = fposmod(-rad_to_deg(rotation.y), 360.0)
+
+
+func _update_systems_and_resources(delta: float) -> void:
+	# Gentle realistic power consumption based on active subsystems
+	var drain: float = 0.025
+	if state.floodlights_on:
+		drain += 0.045
+	if state.aux_spot_on:
+		drain += 0.055
+	if state.is_camera_powered():
+		drain += 0.025
+	if state.is_sonar_powered() and state.sonar_mode == 2:
+		drain += 0.04
+	if state.overdrive_enabled or Input.is_key_pressed(KEY_SHIFT):
+		drain += 0.14
+	drain += absf(state.throttle_lever) * 0.06
+	state.battery_pct = maxf(0.0, state.battery_pct - drain * delta)
+
+	# Oxygen depletes slowly at depth, refills automatically near surface (< 6 m)
+	if state.depth_m < 6.0:
+		state.oxygen_pct = minf(100.0, state.oxygen_pct + 8.0 * delta)
+		state.battery_pct = minf(100.0, state.battery_pct + 2.5 * delta)
+	else:
+		state.oxygen_pct = maxf(0.0, state.oxygen_pct - 0.045 * delta)
+
+	# Crush depth hull stress beyond 320 m
+	if state.depth_m > state.max_safe_depth_m + 20.0:
+		var excess: float = (state.depth_m - (state.max_safe_depth_m + 20.0)) / 60.0
+		state.hull_pct = maxf(0.0, state.hull_pct - (1.8 + excess * 4.0) * delta)
+
+	# Periodic caution chime if depth or hull critical
+	if state.is_master_caution():
+		_alarm_timer += delta
+		if _alarm_timer >= 3.2:
+			_alarm_timer = 0.0
+			_sfx_alarm.volume_db = -9.0 + linear_to_db(maxf(state.audio_level, 0.05))
+			_sfx_alarm.play()
+	else:
+		_alarm_timer = 0.0
+
+
+func _update_pilot_camera(delta: float) -> void:
+	var target_pos: Vector3
+	var target_rot: Vector3
+	var target_fov: float
+
+	match _focus_mode:
+		"crt":
+			target_pos = Vector3(-0.34, -0.22, -0.38)
+			target_rot = Vector3(deg_to_rad(-24.0), deg_to_rad(30.0), 0.0)
+			target_fov = 44.0
+		"sonar":
+			target_pos = Vector3(0.34, -0.22, -0.38)
+			target_rot = Vector3(deg_to_rad(-24.0), deg_to_rad(-30.0), 0.0)
+			target_fov = 44.0
+		"overhead":
+			target_pos = Vector3(0.0, 0.25, -0.44)
+			target_rot = Vector3(deg_to_rad(20.0), 0.0, 0.0)
+			target_fov = 52.0
+		_:
+			# Subtle underwater motion sway adds immersion without nausea
+			var bob: float = sin(Time.get_ticks_msec() * 0.0014) * 0.005
+			target_pos = Vector3(0.0, 0.02 + bob, 0.06)
+			target_rot = Vector3(_head_pitch, _head_yaw, 0.0)
+			target_fov = 68.0
+
+	var t: float = clampf(delta * 9.0, 0.0, 1.0)
+	_pilot_cam.position = _pilot_cam.position.lerp(target_pos, t)
+	_pilot_cam.rotation.x = lerpf(_pilot_cam.rotation.x, target_rot.x, t)
+	_pilot_cam.rotation.y = lerpf(_pilot_cam.rotation.y, target_rot.y, t)
+	_pilot_cam.fov = lerpf(_pilot_cam.fov, target_fov, t)
+
+
+func _update_cockpit_raycast() -> void:
+	if _dragging_ctrl != null:
+		_set_hovered(_dragging_ctrl)
+		return
+
+	var screen_pt: Vector2
+	if _crosshair_mode:
+		screen_pt = get_viewport().get_visible_rect().size * 0.5
+	else:
+		screen_pt = get_viewport().get_mouse_position()
+
+	var ray_orig: Vector3 = _pilot_cam.project_ray_origin(screen_pt)
+	var ray_dir: Vector3 = _pilot_cam.project_ray_normal(screen_pt)
+	var query := PhysicsRayQueryParameters3D.create(ray_orig, ray_orig + ray_dir * 3.0)
+	query.collision_mask = CockpitBuilder.INTERACT_LAYER
+	query.collide_with_areas = true
+	query.collide_with_bodies = false
+
+	var hit: Dictionary = get_world_3d().direct_space_state.intersect_ray(query)
+	if not hit.is_empty() and hit["collider"] is CockpitInteractable:
+		_set_hovered(hit["collider"] as CockpitInteractable)
+	else:
+		_set_hovered(null)
+
+
+func _set_hovered(ctrl: CockpitInteractable) -> void:
+	if _hovered != ctrl:
+		if _hovered != null:
+			_hovered.set_hovered(false)
+		_hovered = ctrl
+		if _hovered != null:
+			_hovered.set_hovered(true)
+
+	if _tooltip_panel != null and _tooltip_label != null:
+		if _hovered != null:
+			_tooltip_label.text = _hovered.get_tooltip()
+			_tooltip_panel.visible = true
+		else:
+			_tooltip_panel.visible = false
+
+
+func _update_audio_and_hud(delta: float) -> void:
+	# Modulate submarine ambient hum pitch & loudness with speed & silent running
+	if _ambience != null:
+		var spd_f: float = clampf(state.speed_mps / max_forward_speed, 0.0, 1.5)
+		var target_pitch: float = lerpf(0.86, 1.32, spd_f) * (0.78 if state.silent_running else 1.0)
+		_ambience.pitch_scale = lerpf(_ambience.pitch_scale, target_pitch, clampf(delta * 4.0, 0.0, 1.0))
+		var silent_db: float = -7.0 if state.silent_running else 0.0
+		var vol: float = -15.0 + spd_f * 4.5 + silent_db + linear_to_db(maxf(state.audio_level, 0.03))
+		_ambience.volume_db = lerpf(_ambience.volume_db, vol, clampf(delta * 4.0, 0.0, 1.0))
+
+	if _toast_timer > 0.0:
+		_toast_timer -= delta
+		if _toast_timer <= 0.0 and _toast_panel != null:
+			_toast_panel.visible = false
+
+	if _status_label != null:
+		var fps: int = int(Engine.get_frames_per_second())
+		_status_label.text = (
+			"SUBMERSIBLE MK-II  |  %d FPS  |  DEP %.1fm  |  HDG %03d°  |  SPD %.1f m/s  |  %s" % [
+				fps,
+				state.depth_m,
+				int(round(state.heading_deg)) % 360,
+				state.speed_mps,
+				SubmarineState.CAMERA_NAMES[state.active_camera],
+			]
+		)
+
+
+func _show_toast(msg: String) -> void:
+	if _toast_label != null and _toast_panel != null:
+		_toast_label.text = msg
+		_toast_panel.visible = true
+		_toast_timer = 2.8
+
+
+func _build_hud() -> void:
+	_hud_layer = CanvasLayer.new()
+	_hud_layer.name = "CockpitHUD"
+	add_child(_hud_layer)
+
+	var root := Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud_layer.add_child(root)
+
+	# Tiny center crosshair (only shown in Tab Crosshair Mode)
+	_crosshair_dot = ColorRect.new()
+	_crosshair_dot.size = Vector2(5, 5)
+	_crosshair_dot.set_anchors_preset(Control.PRESET_CENTER)
+	_crosshair_dot.offset_left = -2.5
+	_crosshair_dot.offset_top = -2.5
+	_crosshair_dot.color = Color(0.62, 0.95, 0.85, 0.85)
+	_crosshair_dot.visible = false
+	_crosshair_dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_crosshair_dot)
+
+	# Compact top-left status + quick Surface Ship toggle button
+	var top_bar := HBoxContainer.new()
+	top_bar.position = Vector2(14, 12)
+	top_bar.add_theme_constant_override("separation", 10)
+	root.add_child(top_bar)
+
+	var status_panel := _make_panel()
+	top_bar.add_child(status_panel)
+	var sm := MarginContainer.new()
+	sm.add_theme_constant_override("margin_left", 10)
+	sm.add_theme_constant_override("margin_right", 10)
+	sm.add_theme_constant_override("margin_top", 5)
+	sm.add_theme_constant_override("margin_bottom", 5)
+	status_panel.add_child(sm)
+	_status_label = Label.new()
+	_status_label.add_theme_font_size_override("font_size", 12)
+	_status_label.add_theme_color_override("font_color", Color(0.76, 0.90, 0.92))
+	sm.add_child(_status_label)
+
+	var surf_btn := Button.new()
+	surf_btn.text = "Surface Ship [F9]"
+	surf_btn.add_theme_font_size_override("font_size", 12)
+	surf_btn.pressed.connect(func():
+		Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+		get_tree().change_scene_to_file("res://scenes/world/ocean_test.tscn")
+	)
+	top_bar.add_child(surf_btn)
+
+	# Center-bottom diegetic hover tooltip for cockpit controls
+	_tooltip_panel = _make_panel()
+	_tooltip_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_tooltip_panel.offset_left = -230
+	_tooltip_panel.offset_right = 230
+	_tooltip_panel.offset_top = -94
+	_tooltip_panel.offset_bottom = -60
+	_tooltip_panel.visible = false
+	_tooltip_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_tooltip_panel)
+
+	var tm := MarginContainer.new()
+	tm.add_theme_constant_override("margin_left", 12)
+	tm.add_theme_constant_override("margin_right", 12)
+	tm.add_theme_constant_override("margin_top", 5)
+	tm.add_theme_constant_override("margin_bottom", 5)
+	_tooltip_panel.add_child(tm)
+	_tooltip_label = Label.new()
+	_tooltip_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_tooltip_label.add_theme_font_size_override("font_size", 13)
+	_tooltip_label.add_theme_color_override("font_color", Color(0.95, 0.92, 0.72))
+	tm.add_child(_tooltip_label)
+
+	# Top-center transient status toast
+	_toast_panel = _make_panel()
+	_toast_panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_toast_panel.offset_left = -240
+	_toast_panel.offset_right = 240
+	_toast_panel.offset_top = 54
+	_toast_panel.offset_bottom = 86
+	_toast_panel.visible = false
+	_toast_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_toast_panel)
+
+	var tsm := MarginContainer.new()
+	tsm.add_theme_constant_override("margin_left", 12)
+	tsm.add_theme_constant_override("margin_right", 12)
+	tsm.add_theme_constant_override("margin_top", 5)
+	tsm.add_theme_constant_override("margin_bottom", 5)
+	_toast_panel.add_child(tsm)
+	_toast_label = Label.new()
+	_toast_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_toast_label.add_theme_font_size_override("font_size", 13)
+	_toast_label.add_theme_color_override("font_color", Color(0.62, 0.98, 0.78))
+	tsm.add_child(_toast_label)
+
+	# Bottom compact keybind strip (toggle with H)
+	_hints_panel = _make_panel()
+	_hints_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_hints_panel.offset_left = -520
+	_hints_panel.offset_right = 520
+	_hints_panel.offset_top = -42
+	_hints_panel.offset_bottom = -12
+	_hints_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_hints_panel)
+
+	var hm := MarginContainer.new()
+	hm.add_theme_constant_override("margin_left", 12)
+	hm.add_theme_constant_override("margin_right", 12)
+	hm.add_theme_constant_override("margin_top", 5)
+	hm.add_theme_constant_override("margin_bottom", 5)
+	_hints_panel.add_child(hm)
+	var hlbl := Label.new()
+	hlbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hlbl.text = "W/S Throttle • A/D Turn • Q/E Dive/Rise • RMB Look • Tab Crosshair • V Focus Screens • 1-4 Cams • M Mode • F Snap • P Ping • L Lights • H Hide"
+	hlbl.add_theme_font_size_override("font_size", 11)
+	hlbl.add_theme_color_override("font_color", Color(0.68, 0.80, 0.84))
+	hm.add_child(hlbl)
+
+
+func _make_panel() -> PanelContainer:
+	var p := PanelContainer.new()
+	var s := StyleBoxFlat.new()
+	s.bg_color = Color(0.03, 0.06, 0.08, 0.76)
+	s.border_color = Color(0.32, 0.50, 0.56, 0.38)
+	s.set_border_width_all(1)
+	s.set_corner_radius_all(5)
+	p.add_theme_stylebox_override("panel", s)
+	return p

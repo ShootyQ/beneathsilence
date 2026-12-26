@@ -99,6 +99,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				_apply_lighting_preset("noon")
 			KEY_F4:
 				_apply_lighting_preset("night")
+			KEY_F9:
+				get_tree().change_scene_to_file("res://scenes/world/underwater_test.tscn")
 
 
 func _setup_environment() -> void:
@@ -428,6 +430,16 @@ func _build_hud() -> void:
 	_telemetry_label.add_theme_font_size_override("font_size", 13)
 	_telemetry_label.add_theme_color_override("font_color", Color(0.86, 0.93, 0.98))
 	tele_margin.add_child(_telemetry_label)
+
+	var dive_btn := Button.new()
+	dive_btn.text = "Launch Sub [F9]"
+	dive_btn.position = Vector2(390, 18)
+	dive_btn.custom_minimum_size = Vector2(138, 34)
+	dive_btn.add_theme_font_size_override("font_size", 12)
+	dive_btn.pressed.connect(func():
+		get_tree().change_scene_to_file("res://scenes/world/underwater_test.tscn")
+	)
+	_hud_root.add_child(dive_btn)
 
 	# Top-right Ocean, Atmosphere & Performance controls panel
 	var ctrl_panel := _make_glass_panel()
