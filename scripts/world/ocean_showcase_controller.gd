@@ -24,6 +24,7 @@ var _chop_slider: HSlider
 var _sun_slider: HSlider
 var _waterline_slider: HSlider
 var _scale_slider: HSlider
+var _fog_slider: HSlider
 var _hud_visible: bool = true
 
 var _current_sea_state: String = "atlantic"
@@ -31,6 +32,7 @@ var _current_lighting: String = "atlantic"
 var _current_quality: String = "balanced"
 var _sun_azimuth_deg: float = -34.0
 var _sun_elevation_deg: float = 21.0
+var _fog_thickness: float = 0.16
 var _is_fog_sea_state: bool = false
 var _updating_sliders: bool = false
 
@@ -247,6 +249,15 @@ func _apply_quality_preset(preset: String) -> void:
 func _apply_sea_state(preset: String) -> void:
 	_current_sea_state = preset
 	_is_fog_sea_state = (preset == "fog")
+	match preset:
+		"calm":
+			_fog_thickness = 0.12
+		"atlantic":
+			_fog_thickness = 0.18
+		"gale":
+			_fog_thickness = 0.42
+		"fog":
+			_fog_thickness = 0.88
 	ocean.apply_sea_state(preset)
 	_sync_atmosphere_and_sun()
 	_sync_sliders_from_state()
@@ -323,52 +334,50 @@ func _sync_atmosphere_and_sun() -> void:
 	var is_night: bool = _sun_elevation_deg < -3.0
 	var sunset_t: float = clampf(1.0 - absf(_sun_elevation_deg - 6.0) / 16.0, 0.0, 1.0)
 	var day_t: float = clampf((_sun_elevation_deg + 4.0) / 24.0, 0.0, 1.0)
+	var fog_t: float = clampf(_fog_thickness, 0.0, 1.0)
 
 	if is_night:
 		var moon_to := Vector3(-0.35, 0.32, -0.88).normalized()
 		sun_light.look_at_from_position(moon_to * 50.0, Vector3.ZERO, Vector3.UP)
 		sun_light.light_color = Color(0.58, 0.72, 0.96)
-		sun_light.light_energy = 0.28 if not _is_fog_sea_state else 0.16
+		sun_light.light_energy = lerpf(0.28, 0.12, fog_t)
 	else:
 		sun_light.look_at_from_position(to_sun * 50.0, Vector3.ZERO, Vector3.UP)
 		var noon_col := Color(1.0, 0.97, 0.92)
 		var warm_col := Color(1.0, 0.62, 0.34)
 		sun_light.light_color = noon_col.lerp(warm_col, sunset_t)
 		var base_energy: float = lerpf(0.95, 2.35, day_t)
-		if _is_fog_sea_state:
-			base_energy *= 0.42
-		elif _current_sea_state == "gale":
-			base_energy *= 0.75
+		# Dense marine fog diffuses and dims direct sunlight
+		base_energy *= lerpf(1.0, 0.32, pow(fog_t, 1.3))
+		if _current_sea_state == "gale":
+			base_energy *= 0.82
 		sun_light.light_energy = base_energy
 
-	var overcast: float = 0.12
-	var fog_density: float = 0.00055
-	if _is_fog_sea_state:
-		overcast = 0.88
-		fog_density = 0.0036
-		_sky_material.set_shader_parameter("cloud_coverage", 0.92)
-	elif _current_sea_state == "gale":
-		overcast = 0.52
-		fog_density = 0.0012
-		_sky_material.set_shader_parameter("cloud_coverage", 0.78)
-	else:
-		fog_density = 0.00055 if not is_night else 0.00085
+	# Nonlinear curve: 0.0 = crystal clear, 0.88 = dense horror mist (~85 m vis), 1.0 = pea-soup wall (~40 m)
+	var fog_density: float = lerpf(0.00018, 0.036, pow(fog_t, 2.5))
+	var overcast: float = clampf(maxf(0.12 if _current_sea_state != "gale" else 0.52, fog_t * 1.05), 0.0, 1.0)
 
+	if fog_t > 0.55:
+		_sky_material.set_shader_parameter("cloud_coverage", lerpf(0.54, 0.96, (fog_t - 0.55) / 0.45))
 	_sky_material.set_shader_parameter("fog_overcast", overcast)
 
 	_env.fog_density = fog_density
+	# Drop aerial perspective as fog gets thick so mist turns into an opaque ghostly blanket
+	_env.fog_aerial_perspective = lerpf(0.90, 0.04, smoothstep(0.35, 0.90, fog_t))
+	_env.fog_sky_affect = lerpf(0.16, 0.97, smoothstep(0.25, 0.88, fog_t))
+
 	var fog_col: Color
 	if is_night:
-		fog_col = Color(0.035, 0.055, 0.085)
-	elif _is_fog_sea_state:
-		fog_col = Color(0.52, 0.58, 0.62)
+		fog_col = Color(0.030, 0.048, 0.072).lerp(Color(0.065, 0.088, 0.112), fog_t)
 	else:
-		fog_col = Color(0.54, 0.68, 0.80).lerp(Color(0.86, 0.56, 0.38), sunset_t * 0.75)
+		var clear_col: Color = Color(0.54, 0.68, 0.80).lerp(Color(0.86, 0.56, 0.38), sunset_t * 0.75)
+		var soup_col: Color = Color(0.46, 0.53, 0.58).lerp(Color(0.58, 0.50, 0.46), sunset_t * 0.45)
+		fog_col = clear_col.lerp(soup_col, smoothstep(0.25, 0.80, fog_t))
 	_env.fog_light_color = fog_col
 
 	var night_lamp_factor: float = clampf((10.0 - _sun_elevation_deg) / 16.0, 0.0, 1.0)
-	if _is_fog_sea_state:
-		night_lamp_factor = maxf(night_lamp_factor, 0.65)
+	# Automatically switch on navigation beacons and deck floodlights in thick fog
+	night_lamp_factor = maxf(night_lamp_factor, smoothstep(0.45, 0.85, fog_t))
 	ship.set_night_lights_factor(night_lamp_factor)
 
 	var effective_sun_dir: Vector3 = Vector3(-0.35, 0.32, -0.88).normalized() if is_night else to_sun
@@ -387,6 +396,8 @@ func _sync_sliders_from_state() -> void:
 		_waterline_slider.value = ship.waterline_offset
 	if _scale_slider != null:
 		_scale_slider.value = get_viewport().scaling_3d_scale
+	if _fog_slider != null:
+		_fog_slider.value = _fog_thickness
 	_updating_sliders = false
 
 
@@ -424,7 +435,7 @@ func _build_hud() -> void:
 	ctrl_panel.offset_left = -298
 	ctrl_panel.offset_top = 18
 	ctrl_panel.offset_right = -18
-	ctrl_panel.offset_bottom = 450
+	ctrl_panel.offset_bottom = 496
 	_hud_root.add_child(ctrl_panel)
 
 	var margin := MarginContainer.new()
@@ -469,6 +480,11 @@ func _build_hud() -> void:
 	_add_preset_button(sky_row, "Noon", func(): _apply_lighting_preset("noon"))
 	_add_preset_button(sky_row, "Night", func(): _apply_lighting_preset("night"))
 
+	_fog_slider = _add_labeled_slider(vbox, "Fog Thickness", 0.0, 1.0, 0.02, _fog_thickness, func(v: float):
+		if not _updating_sliders:
+			_fog_thickness = v
+			_sync_atmosphere_and_sun()
+	)
 	_wave_slider = _add_labeled_slider(vbox, "Wave Height", 0.0, 2.2, 0.05, ocean.wave_height_scale, func(v: float):
 		if not _updating_sliders:
 			ocean.wave_height_scale = v

@@ -179,22 +179,39 @@ void fragment() {
 		float along = dot(rel_ship, fwd);
 		float across = dot(rel_ship, right_v);
 
-		// Hull shadow + bow collar only near the ship itself
-		if (abs(across) < 16.0 && along > -28.0 && along < 28.0) {
+		// Hull shadow + bow collar only near the ship itself (with smooth fade well inside box bounds)
+		if (abs(across) < 18.0 && along > -28.0 && along < 26.0) {
 			float bow_t = clamp((along + ship_half_length) / (2.0 * ship_half_length), 0.0, 1.0);
-			float hull_width_here = ship_half_beam * mix(0.92, 0.22, pow(bow_t, 2.2));
+			float hull_width_here = ship_half_beam * mix(0.92, 0.20, pow(bow_t, 2.2));
 			float d_across = abs(across) - hull_width_here;
 			float d_along = abs(along) - ship_half_length;
 			float hull_sdf = length(max(vec2(d_across, d_along), vec2(0.0))) + min(max(d_across, d_along), 0.0);
 
-			hull_shadow = mix(0.44, 1.0, smoothstep(0.0, 9.0, hull_sdf));
+			// Smooth window guarantees zero hard box edges anywhere around the ship
+			float box_fade = (1.0 - smoothstep(11.0, 17.5, abs(across)))
+				* (1.0 - smoothstep(20.0, 25.5, along))
+				* smoothstep(-27.5, -21.0, along);
 
-			float speed_n = clamp(abs(ship_speed) / 6.5, 0.0, 1.35);
-			float bow_zone = smoothstep(-4.0, ship_half_length * 0.92, along);
-			float collar_band = exp(-max(hull_sdf, 0.0) * mix(1.4, 0.52, speed_n));
-			float bow_burst = smoothstep(ship_half_length * 0.55, ship_half_length + 1.5, along)
-				* exp(-abs(across) * 0.35) * speed_n * 1.15;
-			wake_foam += clamp(collar_band * (0.28 + 0.85 * speed_n * bow_zone) + bow_burst, 0.0, 1.2);
+			hull_shadow = mix(1.0, mix(0.46, 1.0, smoothstep(0.0, 7.5, hull_sdf)), box_fade);
+
+			float speed_n = clamp(abs(ship_speed) / 6.5, 0.0, 1.25);
+			// Foam decays rapidly ahead of the prow tip instead of projecting forward like a slab
+			float ahead_of_bow = max(along - (ship_half_length + 0.35), 0.0);
+			float ahead_fade = exp(-ahead_of_bow * 1.35);
+
+			// Tight waterline collar hugging the hull contour
+			float collar_band = exp(-max(hull_sdf, 0.0) * mix(1.8, 0.95, speed_n)) * ahead_fade;
+
+			// Swept-back bow V-wave mustache fanning outward from the prow cheeks
+			float dist_from_bow = clamp(ship_half_length - along, 0.0, 28.0);
+			float v_arm_x = hull_width_here + dist_from_bow * 0.24;
+			float v_arm_dist = abs(abs(across) - v_arm_x);
+			float bow_v = exp(-(v_arm_dist * v_arm_dist) / mix(1.2, 4.5, dist_from_bow / 28.0))
+				* smoothstep(26.0, 1.5, dist_from_bow)
+				* smoothstep(ship_half_length + 1.8, ship_half_length - 0.5, along)
+				* speed_n * 0.85;
+
+			wake_foam += clamp((collar_band * (0.24 + 0.65 * speed_n) + bow_v) * box_fade, 0.0, 1.15);
 		}
 
 		// Trailing prop wash + twin Kelvin V-wake arms (12-sample compact trail)
