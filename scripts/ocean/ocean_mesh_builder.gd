@@ -1,21 +1,20 @@
 class_name OceanMeshBuilder
 extends RefCounted
 
-## Builds a seamless, T-junction-free 6-level concentric GeoClipmap mesh for ocean rendering.
-## Inner ring has 1.0 m vertex resolution right around the ship; outer rings double spacing
-## up to 32.0 m covering 5.12 km x 5.12 km. All ring bounds are multiples of SNAP_UNIT (32 m)
-## so snapping the ocean mesh to follow the ship produces zero vertex crawl and zero cracks.
+## Builds a seamless, T-junction-free 5-level concentric GeoClipmap mesh for ocean rendering.
+## Inner ring has 2.0 m vertex resolution right around the ship (finer than the 6.1 m shortest wave);
+## outer rings double spacing up to 32.0 m covering 3.2 km x 3.2 km (~57.5k triangles total).
+## All ring bounds are multiples of SNAP_UNIT (32 m) so snapping produces zero crawl and zero cracks.
 
 const SNAP_UNIT: float = 32.0
 
 # Each ring: [half_extent_m, inner_hole_half_extent_m, step_m]
 const RING_SPECS: Array = [
-	[  64.0,    0.0,  1.0],
-	[ 160.0,   64.0,  2.0],
-	[ 320.0,  160.0,  4.0],
-	[ 640.0,  320.0,  8.0],
-	[1280.0,  640.0, 16.0],
-	[2560.0, 1280.0, 32.0],
+	[  64.0,    0.0,  2.0],
+	[ 160.0,   64.0,  4.0],
+	[ 320.0,  160.0,  8.0],
+	[ 704.0,  320.0, 16.0],
+	[1600.0,  704.0, 32.0],
 ]
 
 

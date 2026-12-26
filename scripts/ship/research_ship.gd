@@ -99,9 +99,13 @@ func get_heading_degrees() -> float:
 func set_night_lights_factor(factor: float) -> void:
 	var f: float = clampf(factor, 0.0, 1.0)
 	for l in _nav_lights:
-		l.light_energy = lerpf(0.4, 3.2, f)
+		var e: float = lerpf(0.0, 3.2, f)
+		l.light_energy = e
+		l.visible = e > 0.05
 	for l in _deck_lights:
-		l.light_energy = lerpf(0.0, 5.5, f)
+		var e: float = lerpf(0.0, 5.5, f)
+		l.light_energy = e
+		l.visible = e > 0.05
 
 
 func _physics_process(delta: float) -> void:

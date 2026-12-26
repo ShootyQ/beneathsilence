@@ -5,10 +5,10 @@ extends Node3D
 ## Manages the procedural GeoClipmap ocean mesh, Gerstner simulation clock, procedural
 ## micro-ripple normal/foam maps, sea-state presets, and live ship Kelvin wake trail.
 
-const WAKE_CAPACITY: int = 24
-const WAKE_LIFETIME: float = 16.0
-const WAKE_MIN_SAMPLE_DIST: float = 3.2
-const WAKE_MAX_SAMPLE_INTERVAL: float = 0.45
+const WAKE_CAPACITY: int = 12
+const WAKE_LIFETIME: float = 14.0
+const WAKE_MIN_SAMPLE_DIST: float = 6.0
+const WAKE_MAX_SAMPLE_INTERVAL: float = 0.75
 
 @export_range(0.0, 2.5, 0.05) var wave_height_scale: float = 1.0:
 	set(value):
@@ -158,7 +158,7 @@ func _setup_ocean_mesh() -> void:
 	_mesh_instance.mesh = OceanMeshBuilder.build_clipmap_mesh()
 	_mesh_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# Oversized AABB prevents frustum culling when large waves displace vertically
-	_mesh_instance.custom_aabb = AABB(Vector3(-2600.0, -30.0, -2600.0), Vector3(5200.0, 60.0, 5200.0))
+	_mesh_instance.custom_aabb = AABB(Vector3(-1650.0, -30.0, -1650.0), Vector3(3300.0, 60.0, 3300.0))
 
 
 func _setup_material() -> void:
@@ -170,9 +170,9 @@ func _setup_material() -> void:
 	_material = ShaderMaterial.new()
 	_material.shader = shader
 
-	# Seamless procedural normal & foam textures (zero external PNG dependency, crisp tiling)
-	_material.set_shader_parameter("normal_map_a", _make_normal_noise(101, 0.022, 5, 7.5))
-	_material.set_shader_parameter("normal_map_b", _make_normal_noise(207, 0.048, 4, 5.5))
+	# Seamless procedural normal & foam textures (256x256 keeps GPU cache & load times fast)
+	_material.set_shader_parameter("normal_map_a", _make_normal_noise(101, 0.024, 4, 7.5))
+	_material.set_shader_parameter("normal_map_b", _make_normal_noise(207, 0.052, 3, 5.5))
 	_material.set_shader_parameter("foam_noise_tex", _make_foam_noise(319))
 
 	_sync_material_params()
@@ -201,8 +201,8 @@ func _make_normal_noise(seed_val: int, freq: float, octaves: int, bump: float) -
 	noise.fractal_gain = 0.52
 
 	var tex := NoiseTexture2D.new()
-	tex.width = 512
-	tex.height = 512
+	tex.width = 256
+	tex.height = 256
 	tex.seamless = true
 	tex.seamless_blend_skirt = 0.25
 	tex.as_normal_map = true
@@ -218,15 +218,15 @@ func _make_foam_noise(seed_val: int) -> NoiseTexture2D:
 	noise.noise_type = FastNoiseLite.TYPE_CELLULAR
 	noise.cellular_distance_function = FastNoiseLite.DISTANCE_EUCLIDEAN
 	noise.cellular_return_type = FastNoiseLite.RETURN_DISTANCE2_SUB
-	noise.frequency = 0.045
+	noise.frequency = 0.048
 	noise.fractal_type = FastNoiseLite.FRACTAL_FBM
-	noise.fractal_octaves = 4
+	noise.fractal_octaves = 3
 	noise.fractal_lacunarity = 2.2
 	noise.fractal_gain = 0.55
 
 	var tex := NoiseTexture2D.new()
-	tex.width = 512
-	tex.height = 512
+	tex.width = 256
+	tex.height = 256
 	tex.seamless = true
 	tex.seamless_blend_skirt = 0.25
 	tex.invert = true

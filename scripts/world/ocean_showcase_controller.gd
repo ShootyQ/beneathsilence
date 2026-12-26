@@ -2,7 +2,7 @@ class_name OceanShowcaseController
 extends Node3D
 
 ## Coordinates sky atmosphere, sun/moon lighting, compact bathymetric seabed,
-## sea-state/time-of-day presets, and a collapsible nautical HUD for the ocean test scene.
+## sea-state/time-of-day/quality presets, FPS readout, and collapsible nautical HUD.
 
 @onready var world_env: WorldEnvironment = $WorldEnvironment
 @onready var sun_light: DirectionalLight3D = $SunLight
@@ -10,6 +10,7 @@ extends Node3D
 @onready var ship: ResearchShip = $ResearchShip
 @onready var orbit_cam: OceanOrbitCamera = $OrbitCamera
 
+var _sky: Sky
 var _sky_material: ShaderMaterial
 var _env: Environment
 var _seabed: MeshInstance3D
@@ -22,10 +23,12 @@ var _wave_slider: HSlider
 var _chop_slider: HSlider
 var _sun_slider: HSlider
 var _waterline_slider: HSlider
+var _scale_slider: HSlider
 var _hud_visible: bool = true
 
 var _current_sea_state: String = "atlantic"
 var _current_lighting: String = "atlantic"
+var _current_quality: String = "balanced"
 var _sun_azimuth_deg: float = -34.0
 var _sun_elevation_deg: float = 21.0
 var _is_fog_sea_state: bool = false
@@ -44,19 +47,21 @@ func _ready() -> void:
 
 	_build_hud()
 
-	# Start in dramatic North Atlantic swell with crisp angled sunlight
+	# Start in laptop-friendly Balanced quality with dramatic North Atlantic swell
+	_apply_quality_preset("balanced")
 	_apply_sea_state("atlantic")
 	_apply_lighting_preset("atlantic")
 
 
 func _process(_delta: float) -> void:
 	if _telemetry_label != null and ship != null:
+		var fps: int = int(Engine.get_frames_per_second())
 		var kts: float = ship.get_speed_knots()
 		var hdg: float = ship.get_heading_degrees()
 		var thr_pct: int = roundi(ship.throttle * 100.0)
 		var cam_name: String = orbit_cam.get_current_preset_name()
 		_telemetry_label.text = (
-			"R/V SAVVY  |  OCEAN SURFACE TEST\n"
+			"R/V SAVVY  |  %d FPS  |  %s\n" % [fps, _current_quality.to_upper()]
 			+ "SPD  %5.1f kts    HDG  %03d°    THR  %+d%%\n" % [kts, int(round(hdg)) % 360, thr_pct]
 			+ "CAM  %s    SEA  %s    SKY  %s" % [
 				cam_name,
@@ -99,14 +104,15 @@ func _setup_environment() -> void:
 	_sky_material = ShaderMaterial.new()
 	_sky_material.shader = sky_shader
 
-	var sky := Sky.new()
-	sky.sky_material = _sky_material
-	sky.radiance_size = Sky.RADIANCE_SIZE_512
-	sky.process_mode = Sky.PROCESS_MODE_REALTIME
+	_sky = Sky.new()
+	_sky.sky_material = _sky_material
+	# INCREMENTAL + 128 radiance avoids re-baking a 6-face HDR cubemap every frame (massive laptop GPU win)
+	_sky.radiance_size = Sky.RADIANCE_SIZE_128
+	_sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
 
 	_env = Environment.new()
 	_env.background_mode = Environment.BG_SKY
-	_env.sky = sky
+	_env.sky = _sky
 	_env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	_env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	_env.ambient_light_sky_contribution = 1.0
@@ -114,20 +120,20 @@ func _setup_environment() -> void:
 	_env.tonemap_exposure = 1.0
 	_env.tonemap_white = 8.0
 
-	_env.ssao_enabled = true
+	_env.ssao_enabled = false
 	_env.ssao_radius = 1.8
-	_env.ssao_intensity = 1.25
+	_env.ssao_intensity = 1.15
 
 	_env.glow_enabled = true
-	_env.glow_intensity = 0.32
-	_env.glow_strength = 0.72
-	_env.glow_bloom = 0.08
-	_env.glow_hdr_threshold = 1.15
+	_env.glow_intensity = 0.28
+	_env.glow_strength = 0.68
+	_env.glow_bloom = 0.06
+	_env.glow_hdr_threshold = 1.2
 
 	_env.fog_enabled = true
 	_env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-	_env.fog_density = 0.00042
-	_env.fog_aerial_perspective = 0.88
+	_env.fog_density = 0.00055
+	_env.fog_aerial_perspective = 0.90
 	_env.fog_sky_affect = 0.15
 
 	world_env.environment = _env
@@ -135,25 +141,26 @@ func _setup_environment() -> void:
 
 func _setup_sun() -> void:
 	sun_light.shadow_enabled = true
-	sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	sun_light.directional_shadow_max_distance = 320.0
-	sun_light.shadow_bias = 0.04
+	# 2 shadow cascades cover the ship cleanly at half the shadow render cost of 4 splits
+	sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun_light.directional_shadow_max_distance = 180.0
+	sun_light.shadow_bias = 0.05
 	sun_light.shadow_normal_bias = 1.2
 
 
 func _setup_compact_seabed() -> void:
-	# Compact 3.4 km seabed with deep shelf + a nearby shallow shoal so Beer-Lambert
+	# Compact seabed with deep shelf + a nearby shallow shoal so Beer-Lambert
 	# depth coloring visibly shifts from coastal teal to abyssal indigo as you sail.
 	_seabed = MeshInstance3D.new()
 	_seabed.name = "CompactSeabed"
 
-	var grid_res: int = 84
-	var half_size: float = 1700.0
+	var grid_res: int = 56
+	var half_size: float = 1650.0
 	var noise := FastNoiseLite.new()
 	noise.seed = 4207
 	noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	noise.frequency = 0.0028
-	noise.fractal_octaves = 4
+	noise.fractal_octaves = 3
 
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -168,9 +175,7 @@ func _setup_compact_seabed() -> void:
 			var tx: float = float(ix) / float(grid_res)
 			var x: float = lerpf(-half_size, half_size, tx)
 
-			# Base shelf depth ~48 m with rolling bathymetry
 			var h: float = -48.0 + noise.get_noise_2d(x, z) * 24.0
-			# Subtle submerged seamount / shoal off the port bow (~12 m deep)
 			var shoal_dist: float = Vector2(x + 95.0, z + 130.0).length()
 			h += 34.0 * exp(-(shoal_dist * shoal_dist) / (115.0 * 115.0))
 			h = minf(h, -11.5)
@@ -202,6 +207,41 @@ func _setup_compact_seabed() -> void:
 	_seabed.material_override = seabed_mat
 	_seabed.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_seabed)
+
+
+func _apply_quality_preset(preset: String) -> void:
+	_current_quality = preset
+	var vp: Viewport = get_viewport()
+
+	match preset:
+		"laptop":
+			vp.scaling_3d_scale = 0.65
+			vp.msaa_3d = Viewport.MSAA_DISABLED
+			vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
+			_env.ssao_enabled = false
+			_env.glow_enabled = false
+			sun_light.shadow_enabled = false
+			_sky.radiance_size = Sky.RADIANCE_SIZE_128
+		"balanced":
+			vp.scaling_3d_scale = 0.85
+			vp.msaa_3d = Viewport.MSAA_DISABLED
+			vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
+			_env.ssao_enabled = false
+			_env.glow_enabled = true
+			sun_light.shadow_enabled = true
+			sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+			_sky.radiance_size = Sky.RADIANCE_SIZE_128
+		"high":
+			vp.scaling_3d_scale = 1.0
+			vp.msaa_3d = Viewport.MSAA_DISABLED
+			vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
+			_env.ssao_enabled = true
+			_env.glow_enabled = true
+			sun_light.shadow_enabled = true
+			sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+			_sky.radiance_size = Sky.RADIANCE_SIZE_256
+
+	_sync_sliders_from_state()
 
 
 func _apply_sea_state(preset: String) -> void:
@@ -284,9 +324,7 @@ func _sync_atmosphere_and_sun() -> void:
 	var sunset_t: float = clampf(1.0 - absf(_sun_elevation_deg - 6.0) / 16.0, 0.0, 1.0)
 	var day_t: float = clampf((_sun_elevation_deg + 4.0) / 24.0, 0.0, 1.0)
 
-	# Orient DirectionalLight3D (-Z of light points along rays = -to_sun)
 	if is_night:
-		# Subtle cool moonlight casting gentle night glints on the black swells
 		var moon_to := Vector3(-0.35, 0.32, -0.88).normalized()
 		sun_light.look_at_from_position(moon_to * 50.0, Vector3.ZERO, Vector3.UP)
 		sun_light.light_color = Color(0.58, 0.72, 0.96)
@@ -303,19 +341,18 @@ func _sync_atmosphere_and_sun() -> void:
 			base_energy *= 0.75
 		sun_light.light_energy = base_energy
 
-	# Update sky fog/overcast and atmospheric distance fog
 	var overcast: float = 0.12
-	var fog_density: float = 0.00038
+	var fog_density: float = 0.00055
 	if _is_fog_sea_state:
 		overcast = 0.88
 		fog_density = 0.0036
 		_sky_material.set_shader_parameter("cloud_coverage", 0.92)
 	elif _current_sea_state == "gale":
 		overcast = 0.52
-		fog_density = 0.0011
+		fog_density = 0.0012
 		_sky_material.set_shader_parameter("cloud_coverage", 0.78)
 	else:
-		fog_density = 0.00042 if not is_night else 0.00075
+		fog_density = 0.00055 if not is_night else 0.00085
 
 	_sky_material.set_shader_parameter("fog_overcast", overcast)
 
@@ -329,13 +366,11 @@ func _sync_atmosphere_and_sun() -> void:
 		fog_col = Color(0.54, 0.68, 0.80).lerp(Color(0.86, 0.56, 0.38), sunset_t * 0.75)
 	_env.fog_light_color = fog_col
 
-	# Ship night / dusk lights turn on smoothly as sun dips below 10 deg
 	var night_lamp_factor: float = clampf((10.0 - _sun_elevation_deg) / 16.0, 0.0, 1.0)
 	if _is_fog_sea_state:
 		night_lamp_factor = maxf(night_lamp_factor, 0.65)
 	ship.set_night_lights_factor(night_lamp_factor)
 
-	# Sync sun info into ocean shader for wave-crest subsurface scattering
 	var effective_sun_dir: Vector3 = Vector3(-0.35, 0.32, -0.88).normalized() if is_night else to_sun
 	ocean.set_sun_state(effective_sun_dir, sun_light.light_color, sun_light.light_energy)
 
@@ -350,6 +385,8 @@ func _sync_sliders_from_state() -> void:
 		_sun_slider.value = _sun_elevation_deg
 	if _waterline_slider != null:
 		_waterline_slider.value = ship.waterline_offset
+	if _scale_slider != null:
+		_scale_slider.value = get_viewport().scaling_3d_scale
 	_updating_sliders = false
 
 
@@ -363,7 +400,7 @@ func _build_hud() -> void:
 	_hud_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hud_layer.add_child(_hud_root)
 
-	# Top-left telemetry card
+	# Top-left telemetry & FPS card
 	var tele_panel := _make_glass_panel()
 	tele_panel.position = Vector2(18, 18)
 	tele_panel.custom_minimum_size = Vector2(360, 74)
@@ -381,13 +418,13 @@ func _build_hud() -> void:
 	_telemetry_label.add_theme_color_override("font_color", Color(0.86, 0.93, 0.98))
 	tele_margin.add_child(_telemetry_label)
 
-	# Top-right Ocean & Atmosphere controls panel
+	# Top-right Ocean, Atmosphere & Performance controls panel
 	var ctrl_panel := _make_glass_panel()
 	ctrl_panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	ctrl_panel.offset_left = -298
 	ctrl_panel.offset_top = 18
 	ctrl_panel.offset_right = -18
-	ctrl_panel.offset_bottom = 350
+	ctrl_panel.offset_bottom = 450
 	_hud_root.add_child(ctrl_panel)
 
 	var margin := MarginContainer.new()
@@ -398,8 +435,21 @@ func _build_hud() -> void:
 	ctrl_panel.add_child(margin)
 
 	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 8)
+	vbox.add_theme_constant_override("separation", 7)
 	margin.add_child(vbox)
+
+	vbox.add_child(_make_section_label("PERFORMANCE QUALITY"))
+	var qual_row := HBoxContainer.new()
+	qual_row.add_theme_constant_override("separation", 6)
+	vbox.add_child(qual_row)
+	_add_preset_button(qual_row, "Laptop", func(): _apply_quality_preset("laptop"))
+	_add_preset_button(qual_row, "Balanced", func(): _apply_quality_preset("balanced"))
+	_add_preset_button(qual_row, "High", func(): _apply_quality_preset("high"))
+
+	_scale_slider = _add_labeled_slider(vbox, "Render Scale", 0.50, 1.00, 0.05, 0.85, func(v: float):
+		if not _updating_sliders:
+			get_viewport().scaling_3d_scale = v
+	)
 
 	vbox.add_child(_make_section_label("SEA STATE (1-4)"))
 	var sea_row := HBoxContainer.new()
