@@ -12,6 +12,8 @@ extends Node3D
 ##   - Twin lower-corner exterior floodlight housings with soft volumetric light cones
 
 const INTERACT_LAYER: int = 8 # Dedicated collision layer for cockpit raycast controls
+const MESHY_TEXTURED_SHELL_PATH: String = "res://assets/models/cockpit_shell_textured.glb"
+const BLANK_SHELL_PATH: String = "res://assets/models/cockpit_blank_shell.glb"
 
 var state: SubmarineState
 var on_focus_requested: Callable # func(focus_name: String)
@@ -39,20 +41,23 @@ var _lamp_caution: StandardMaterial3D
 var _lamp_batt: StandardMaterial3D
 var _lamp_o2: StandardMaterial3D
 
-# Shared weathered materials
+# Clean satin navy/cream marine industrial materials (for instruments & fallback blank shell)
 var _mat_panel: StandardMaterial3D
 var _mat_canopy: StandardMaterial3D
+var _mat_cream_plate: StandardMaterial3D
 var _mat_dark_iron: StandardMaterial3D
 var _mat_rubber: StandardMaterial3D
 var _mat_brass: StandardMaterial3D
 var _mat_chrome: StandardMaterial3D
 var _mat_red_switch: StandardMaterial3D
+var _using_glb_shell: bool = false
 
 
 func build(sub_state: SubmarineState, focus_cb: Callable) -> void:
 	state = sub_state
 	on_focus_requested = focus_cb
 	_create_materials()
+	_load_cockpit_shell()
 	_build_canopy_and_glass()
 	_build_overhead_console()
 	_build_center_console_and_yoke()
@@ -89,13 +94,13 @@ func _process(delta: float) -> void:
 		yoke_pivot.rotation.x = lerpf(yoke_pivot.rotation.x, target_pitch, t)
 		yoke_pivot.rotation.z = lerpf(yoke_pivot.rotation.z, target_roll, t)
 
-	# Defogger smoothly clears window condensation
+	# Defogger keeps windows crystal clear (gentle moisture only when switched OFF)
 	if glass_material != null:
 		var cur_c: float = float(glass_material.get_shader_parameter("condensation"))
-		var target_c: float = 0.26 if state.defogger_on else 0.78
+		var target_c: float = 0.06 if state.defogger_on else 0.55
 		glass_material.set_shader_parameter("condensation", lerpf(cur_c, target_c, clampf(delta * 1.4, 0.0, 1.0)))
 
-	# Sync exterior floodlights & volumetric cones
+	# Sync exterior floodlights
 	var has_pwr: bool = state.battery_pct > 0.5
 	var p_on: bool = has_pwr and state.floodlights_on and state.port_light_on
 	var s_on: bool = has_pwr and state.floodlights_on and state.stbd_light_on
@@ -107,29 +112,25 @@ func _process(delta: float) -> void:
 		stbd_flood.visible = s_on
 	if aux_spot != null:
 		aux_spot.visible = a_on
-	if port_cone != null:
-		port_cone.visible = p_on
-	if stbd_cone != null:
-		stbd_cone.visible = s_on
 
 	# Sync interior cabin lighting (Blackout / Warm Amber / Red Night)
 	var mode: int = 2 if state.silent_running and state.cabin_light_mode == 1 else state.cabin_light_mode
 	if cabin_light != null and gauge_light != null:
 		match mode:
 			0:
-				cabin_light.light_energy = 0.05
-				cabin_light.light_color = Color(0.28, 0.42, 0.52)
-				gauge_light.light_energy = 0.22
-				gauge_light.light_color = Color(0.65, 0.78, 0.65)
+				cabin_light.light_energy = 0.08
+				cabin_light.light_color = Color(0.32, 0.48, 0.58)
+				gauge_light.light_energy = 0.24
+				gauge_light.light_color = Color(0.75, 0.85, 0.78)
 			1:
-				cabin_light.light_energy = 0.78
-				cabin_light.light_color = Color(1.0, 0.84, 0.62)
-				gauge_light.light_energy = 0.55
-				gauge_light.light_color = Color(1.0, 0.88, 0.66)
+				cabin_light.light_energy = 0.92
+				cabin_light.light_color = Color(0.96, 0.93, 0.86)
+				gauge_light.light_energy = 0.58
+				gauge_light.light_color = Color(1.0, 0.94, 0.82)
 			2:
-				cabin_light.light_energy = 0.58
+				cabin_light.light_energy = 0.65
 				cabin_light.light_color = Color(1.0, 0.22, 0.14)
-				gauge_light.light_energy = 0.48
+				gauge_light.light_energy = 0.52
 				gauge_light.light_color = Color(1.0, 0.28, 0.16)
 
 
@@ -144,122 +145,135 @@ func _set_lamp(mat: StandardMaterial3D, active: bool, col: Color, pulse_off: boo
 	if mat == null:
 		return
 	var lit: bool = active and not pulse_off
-	mat.albedo_color = col if lit else Color(0.14, 0.10, 0.08)
+	mat.albedo_color = col if lit else Color(0.14, 0.12, 0.10)
 	mat.emission_enabled = lit
 	mat.emission = col
-	mat.emission_energy_multiplier = 2.8 if lit else 0.0
+	mat.emission_energy_multiplier = 2.6 if lit else 0.0
 
 
 func _create_materials() -> void:
-	var panel_albedo := load("res://assets/textures/cockpit/metal_panel_albedo.png") as Texture2D
-	var panel_rough := load("res://assets/textures/cockpit/metal_panel_roughness.png") as Texture2D
-	var canopy_albedo := load("res://assets/textures/cockpit/canopy_steel_albedo.png") as Texture2D
-	var canopy_rough := load("res://assets/textures/cockpit/canopy_steel_roughness.png") as Texture2D
-
+	# Clean satin navy-slate & warm cream oceanographic vessel palette (matches GAME_PLAN.md)
 	_mat_panel = StandardMaterial3D.new()
-	_mat_panel.albedo_texture = panel_albedo
-	_mat_panel.roughness_texture = panel_rough
-	_mat_panel.metallic = 0.52
-	_mat_panel.roughness = 0.72
-	_mat_panel.uv1_triplanar = true
-	_mat_panel.uv1_scale = Vector3(1.6, 1.6, 1.6)
+	_mat_panel.albedo_color = Color(0.17, 0.23, 0.28)
+	_mat_panel.metallic = 0.42
+	_mat_panel.roughness = 0.48
 
 	_mat_canopy = StandardMaterial3D.new()
-	_mat_canopy.albedo_texture = canopy_albedo
-	_mat_canopy.roughness_texture = canopy_rough
-	_mat_canopy.metallic = 0.68
-	_mat_canopy.roughness = 0.65
-	_mat_canopy.uv1_triplanar = true
-	_mat_canopy.uv1_scale = Vector3(1.8, 1.8, 1.8)
+	_mat_canopy.albedo_color = Color(0.12, 0.17, 0.22)
+	_mat_canopy.metallic = 0.55
+	_mat_canopy.roughness = 0.44
+
+	_mat_cream_plate = StandardMaterial3D.new()
+	_mat_cream_plate.albedo_color = Color(0.72, 0.70, 0.63)
+	_mat_cream_plate.metallic = 0.15
+	_mat_cream_plate.roughness = 0.52
 
 	_mat_dark_iron = StandardMaterial3D.new()
-	_mat_dark_iron.albedo_color = Color(0.13, 0.15, 0.16)
-	_mat_dark_iron.metallic = 0.75
-	_mat_dark_iron.roughness = 0.48
+	_mat_dark_iron.albedo_color = Color(0.14, 0.16, 0.19)
+	_mat_dark_iron.metallic = 0.72
+	_mat_dark_iron.roughness = 0.40
 
 	_mat_rubber = StandardMaterial3D.new()
-	_mat_rubber.albedo_color = Color(0.09, 0.10, 0.11)
-	_mat_rubber.metallic = 0.08
-	_mat_rubber.roughness = 0.88
+	_mat_rubber.albedo_color = Color(0.10, 0.11, 0.12)
+	_mat_rubber.metallic = 0.06
+	_mat_rubber.roughness = 0.85
 
 	_mat_brass = StandardMaterial3D.new()
-	_mat_brass.albedo_color = Color(0.46, 0.39, 0.28)
+	_mat_brass.albedo_color = Color(0.56, 0.50, 0.38)
 	_mat_brass.metallic = 0.78
-	_mat_brass.roughness = 0.42
+	_mat_brass.roughness = 0.36
 
 	_mat_chrome = StandardMaterial3D.new()
-	_mat_chrome.albedo_color = Color(0.68, 0.72, 0.74)
-	_mat_chrome.metallic = 0.90
-	_mat_chrome.roughness = 0.28
+	_mat_chrome.albedo_color = Color(0.76, 0.79, 0.82)
+	_mat_chrome.metallic = 0.88
+	_mat_chrome.roughness = 0.24
 
 	_mat_red_switch = StandardMaterial3D.new()
-	_mat_red_switch.albedo_color = Color(0.64, 0.16, 0.12)
-	_mat_red_switch.metallic = 0.18
-	_mat_red_switch.roughness = 0.45
+	_mat_red_switch.albedo_color = Color(0.74, 0.18, 0.14)
+	_mat_red_switch.metallic = 0.15
+	_mat_red_switch.roughness = 0.40
 
 	glass_material = ShaderMaterial.new()
 	glass_material.shader = load("res://shaders/cockpit_glass.gdshader") as Shader
 	glass_material.set_shader_parameter("grime_texture", load("res://assets/textures/cockpit/glass_grime.png"))
-	glass_material.set_shader_parameter("condensation", 0.30)
+	glass_material.set_shader_parameter("condensation", 0.08)
+
+
+func _load_cockpit_shell() -> void:
+	# Automatically uses your Meshy-textured cockpit shell if present; otherwise loads the clean beveled blank GLB!
+	var shell_path: String = ""
+	if ResourceLoader.exists(MESHY_TEXTURED_SHELL_PATH):
+		shell_path = MESHY_TEXTURED_SHELL_PATH
+	elif ResourceLoader.exists(BLANK_SHELL_PATH):
+		shell_path = BLANK_SHELL_PATH
+
+	if shell_path.is_empty():
+		return
+
+	var packed: PackedScene = load(shell_path) as PackedScene
+	if packed == null:
+		return
+
+	var shell_inst := packed.instantiate()
+	shell_inst.name = "CockpitShellGLB"
+	add_child(shell_inst)
+	_using_glb_shell = true
+
+	# If using the untextured blank base, apply our clean satin navy marine finish;
+	# if using your Meshy textured GLB, keep Meshy's generated PBR textures untouched!
+	if shell_path == BLANK_SHELL_PATH:
+		_apply_material_recursive(shell_inst, _mat_canopy)
+
+
+func _apply_material_recursive(node: Node, mat: Material) -> void:
+	if node is MeshInstance3D:
+		(node as MeshInstance3D).material_override = mat
+	for child in node.get_children():
+		_apply_material_recursive(child, mat)
 
 
 # ==============================================================================
-# 1. CANOPY FRAME, RIVETS, GLASS PANES & HULL ENCLOSURE
+# 1. CANOPY GLASS PANES & REAR BULKHEAD ENCLOSURE
 # ==============================================================================
 func _build_canopy_and_glass() -> void:
 	var canopy := Node3D.new()
-	canopy.name = "CanopyFrame"
+	canopy.name = "CanopyGlassAndRear"
 	add_child(canopy)
 
-	# Center forward window frame beams (opening: x in [-0.50, 0.50], y in [-0.24, 0.36], z = -1.28)
-	_add_box(canopy, Vector3(0.0, -0.27, -1.28), Vector3(1.12, 0.07, 0.10), _mat_canopy) # Lower sill
-	_add_box(canopy, Vector3(0.0,  0.39, -1.26), Vector3(1.12, 0.08, 0.10), _mat_canopy) # Upper header
-	_add_box(canopy, Vector3(-0.54, 0.06, -1.28), Vector3(0.08, 0.72, 0.10), _mat_canopy) # Left pillar
-	_add_box(canopy, Vector3( 0.54, 0.06, -1.28), Vector3(0.08, 0.72, 0.10), _mat_canopy) # Right pillar
+	# Only build procedural front frame beams if no GLB shell was loaded
+	if not _using_glb_shell:
+		_add_box(canopy, Vector3(0.0, -0.27, -1.28), Vector3(1.12, 0.07, 0.10), _mat_canopy)
+		_add_box(canopy, Vector3(0.0,  0.39, -1.26), Vector3(1.12, 0.08, 0.10), _mat_canopy)
+		_add_box(canopy, Vector3(-0.54, 0.06, -1.28), Vector3(0.08, 0.72, 0.10), _mat_canopy)
+		_add_box(canopy, Vector3( 0.54, 0.06, -1.28), Vector3(0.08, 0.72, 0.10), _mat_canopy)
 
-	# Rivet rows on main center pillars
-	for i in range(7):
-		var ry: float = lerpf(-0.20, 0.32, float(i) / 6.0)
-		_add_rivet(canopy, Vector3(-0.54, ry, -1.225))
-		_add_rivet(canopy, Vector3( 0.54, ry, -1.225))
-
-	# Center window glass pane
+	# Crystal-clear pressure glass panes (always added inside the hollow window openings)
 	_add_glass_pane(canopy, Vector3(0.0, 0.06, -1.28), Vector3.ZERO, Vector2(1.02, 0.62))
 
-	# Left & Right angled side viewports (angled 38 deg back around pilot)
 	for side in [-1.0, 1.0]:
 		var wing := Node3D.new()
 		wing.position = Vector3(side * 0.54, 0.06, -1.28)
 		wing.rotation_degrees = Vector3(0.0, -side * 38.0, 0.0)
 		canopy.add_child(wing)
-
 		var cx: float = side * 0.42
-		_add_box(wing, Vector3(cx, -0.33, 0.0), Vector3(0.86, 0.07, 0.10), _mat_canopy)
-		_add_box(wing, Vector3(cx,  0.33, 0.0), Vector3(0.86, 0.08, 0.10), _mat_canopy)
-		_add_box(wing, Vector3(side * 0.84, 0.0, 0.0), Vector3(0.08, 0.72, 0.10), _mat_canopy)
+		if not _using_glb_shell:
+			_add_box(wing, Vector3(cx, -0.33, 0.0), Vector3(0.86, 0.07, 0.10), _mat_canopy)
+			_add_box(wing, Vector3(cx,  0.33, 0.0), Vector3(0.86, 0.08, 0.10), _mat_canopy)
+			_add_box(wing, Vector3(side * 0.84, 0.0, 0.0), Vector3(0.08, 0.72, 0.10), _mat_canopy)
 		_add_glass_pane(wing, Vector3(cx, 0.0, 0.0), Vector3.ZERO, Vector2(0.78, 0.60))
 
-		for i in range(6):
-			var ry: float = lerpf(-0.24, 0.26, float(i) / 5.0)
-			_add_rivet(wing, Vector3(side * 0.84, ry, 0.055))
-
-		# Upper angled skylight / brow window flanking the overhead console
 		var brow := Node3D.new()
 		brow.position = Vector3(cx * 0.92, 0.50, 0.14)
 		brow.rotation_degrees = Vector3(-36.0, 0.0, 0.0)
 		wing.add_child(brow)
-		_add_box(brow, Vector3(0.0, 0.16, 0.0), Vector3(0.84, 0.07, 0.08), _mat_canopy)
-		_add_box(brow, Vector3(side * 0.42, 0.0, 0.0), Vector3(0.07, 0.36, 0.08), _mat_canopy)
 		_add_glass_pane(brow, Vector3(0.0, 0.0, 0.0), Vector3.ZERO, Vector2(0.76, 0.30))
 
-	# Rear / Ceiling / Floor dark hull enclosure so looking back/down stays inside the sub
-	_add_box(canopy, Vector3(0.0,  0.86, -0.35), Vector3(2.4, 0.10, 2.2), _mat_canopy) # Roof
-	_add_box(canopy, Vector3(0.0, -0.96, -0.40), Vector3(2.4, 0.10, 2.4), _mat_dark_iron) # Floor
-	_add_box(canopy, Vector3(0.0,  0.00,  0.85), Vector3(2.4, 1.90, 0.12), _mat_canopy) # Rear bulkhead
-	_add_box(canopy, Vector3(-1.38, -0.05, -0.05), Vector3(0.12, 1.85, 1.85), _mat_canopy) # Far port hull wall
-	_add_box(canopy, Vector3( 1.38, -0.05, -0.05), Vector3(0.12, 1.85, 1.85), _mat_canopy) # Far stbd hull wall
-	# Lower front bulkhead skirt under console
-	_add_box(canopy, Vector3(0.0, -0.68, -1.28), Vector3(1.5, 0.62, 0.14), _mat_dark_iron)
+	# Rear enclosure kept outside the GLB so Meshy AI Texturing has an unobstructed interior view
+	_add_box(canopy, Vector3(0.0,  0.86,  0.15), Vector3(2.8, 0.10, 1.6), _mat_canopy) # Rear roof
+	_add_box(canopy, Vector3(0.0, -0.96,  0.35), Vector3(2.8, 0.10, 1.3), _mat_dark_iron) # Rear floor
+	_add_box(canopy, Vector3(0.0,  0.00,  0.95), Vector3(2.8, 1.95, 0.12), _mat_canopy) # Rear bulkhead
+	_add_box(canopy, Vector3(-1.46, -0.05, 0.35), Vector3(0.12, 1.90, 1.35), _mat_canopy)
+	_add_box(canopy, Vector3( 1.46, -0.05, 0.35), Vector3(0.12, 1.90, 1.35), _mat_canopy)
 
 
 func _add_glass_pane(parent: Node3D, pos: Vector3, rot_deg: Vector3, size: Vector2) -> void:
@@ -284,14 +298,10 @@ func _build_overhead_console() -> void:
 	root.rotation_degrees = Vector3(-19.0, 0.0, 0.0)
 	add_child(root)
 
-	# Main bolted steel instrument box
-	_add_box(root, Vector3(0.0, 0.0, -0.07), Vector3(0.98, 0.25, 0.14), _mat_panel)
-	_add_box(root, Vector3(0.0,  0.125, 0.0), Vector3(1.00, 0.018, 0.04), _mat_canopy)
-	_add_box(root, Vector3(0.0, -0.125, 0.0), Vector3(1.00, 0.018, 0.04), _mat_canopy)
-	# Corner rivets
-	for sx in [-0.46, 0.46]:
-		for sy in [-0.10, 0.10]:
-			_add_rivet(root, Vector3(sx, sy, 0.005))
+	if not _using_glb_shell:
+		_add_box(root, Vector3(0.0, 0.0, -0.07), Vector3(0.98, 0.25, 0.14), _mat_panel)
+		_add_box(root, Vector3(0.0,  0.125, 0.0), Vector3(1.00, 0.018, 0.04), _mat_canopy)
+		_add_box(root, Vector3(0.0, -0.125, 0.0), Vector3(1.00, 0.018, 0.04), _mat_canopy)
 
 	# 4 Analog Gauges with custom printed dial faces & live rotating needles
 	_needle_depth = _add_analog_gauge(root, Vector3(-0.31, 0.0, 0.012), 0.086, "res://assets/textures/cockpit/gauge_depth.png")
@@ -372,17 +382,9 @@ func _build_center_console_and_yoke() -> void:
 	root.rotation_degrees = Vector3(-24.0, 0.0, 0.0)
 	add_child(root)
 
-	# Main angled desk slab
-	_add_box(root, Vector3(0.0, -0.02, -0.10), Vector3(0.84, 0.34, 0.22), _mat_panel)
-	# Heavy steel pedestal housing the steering column
-	_add_box(root, Vector3(0.0, -0.16, 0.06), Vector3(0.24, 0.30, 0.24), _mat_canopy)
-
-	# Curved industrial hydraulic pipes under console
-	for py in [-0.21, -0.26]:
-		var pipe := _add_cylinder(root, Vector3(-0.28, py, 0.04), 0.018, 0.56, _mat_dark_iron)
-		pipe.rotation_degrees = Vector3(0.0, 0.0, 90.0)
-		var pipe_r := _add_cylinder(root, Vector3(0.28, py, 0.04), 0.018, 0.56, _mat_dark_iron)
-		pipe_r.rotation_degrees = Vector3(0.0, 0.0, 90.0)
+	if not _using_glb_shell:
+		_add_box(root, Vector3(0.0, -0.02, -0.10), Vector3(0.84, 0.34, 0.22), _mat_panel)
+		_add_box(root, Vector3(0.0, -0.16, 0.06), Vector3(0.24, 0.30, 0.24), _mat_canopy)
 
 	# Rubber accordion boot at base of yoke
 	for i in range(4):
@@ -415,46 +417,46 @@ func _build_center_console_and_yoke() -> void:
 	)
 
 	# PROPULSION Sub-Panel (Left of Yoke)
-	_add_box(root, Vector3(-0.27, 0.02, 0.012), Vector3(0.22, 0.18, 0.018), _mat_canopy)
-	_add_tape(root, Vector3(-0.27, -0.02, 0.024), Vector2(0.15, 0.032), "res://assets/textures/cockpit/tape_propulsion.png")
+	_add_box(root, Vector3(-0.27, 0.02, 0.008), Vector3(0.22, 0.18, 0.014), _mat_cream_plate)
+	_add_tape(root, Vector3(-0.27, -0.02, 0.018), Vector2(0.15, 0.032), "res://assets/textures/cockpit/tape_propulsion.png")
 
-	_add_toggle_switch(root, Vector3(-0.33, 0.055, 0.024), "thrusters", "Main Thrusters", "",
+	_add_toggle_switch(root, Vector3(-0.33, 0.055, 0.018), "thrusters", "Main Thrusters", "",
 		func(): state.thrusters_enabled = not state.thrusters_enabled; state.emit_signal("state_changed", "prop"),
 		func(): return state.thrusters_enabled,
 		func(): return "ENGAGED" if state.thrusters_enabled else "OFF"
 	)
-	_add_toggle_switch(root, Vector3(-0.27, 0.055, 0.024), "overdrive", "Overdrive Boost", "Shift",
+	_add_toggle_switch(root, Vector3(-0.27, 0.055, 0.018), "overdrive", "Overdrive Boost", "Shift",
 		func(): state.overdrive_enabled = not state.overdrive_enabled; state.emit_signal("state_changed", "prop"),
 		func(): return state.overdrive_enabled,
 		func(): return "ACTIVE" if state.overdrive_enabled else "NORMAL"
 	)
-	_add_toggle_switch(root, Vector3(-0.21, 0.055, 0.024), "brake_hold", "Station Keeping Brake", "",
+	_add_toggle_switch(root, Vector3(-0.21, 0.055, 0.018), "brake_hold", "Station Keeping Brake", "",
 		func(): state.brake_hold = not state.brake_hold; state.emit_signal("state_changed", "prop"),
 		func(): return state.brake_hold,
 		func(): return "LOCKED" if state.brake_hold else "FREE"
 	)
 
 	# THRUST Sub-Panel (Right of Yoke)
-	_add_box(root, Vector3(0.27, 0.02, 0.012), Vector3(0.22, 0.18, 0.018), _mat_canopy)
-	_add_tape(root, Vector3(0.27, -0.02, 0.024), Vector2(0.14, 0.032), "res://assets/textures/cockpit/tape_thrust.png")
+	_add_box(root, Vector3(0.27, 0.02, 0.008), Vector3(0.22, 0.18, 0.014), _mat_cream_plate)
+	_add_tape(root, Vector3(0.27, -0.02, 0.018), Vector2(0.14, 0.032), "res://assets/textures/cockpit/tape_thrust.png")
 
-	_add_toggle_switch(root, Vector3(0.21, 0.055, 0.024), "strafe", "Lateral Strafe Mode", "",
+	_add_toggle_switch(root, Vector3(0.21, 0.055, 0.018), "strafe", "Lateral Strafe Mode", "",
 		func(): state.strafe_enabled = not state.strafe_enabled; state.emit_signal("state_changed", "thrust"),
 		func(): return state.strafe_enabled,
 		func(): return "STRAFE" if state.strafe_enabled else "YAW TURN"
 	)
-	_add_toggle_switch(root, Vector3(0.27, 0.055, 0.024), "precision", "Precision Cave Mode", "",
+	_add_toggle_switch(root, Vector3(0.27, 0.055, 0.018), "precision", "Precision Cave Mode", "",
 		func(): state.precision_mode = not state.precision_mode; state.emit_signal("state_changed", "thrust"),
 		func(): return state.precision_mode,
 		func(): return "FINE 40%" if state.precision_mode else "STANDARD"
 	)
-	_add_toggle_switch(root, Vector3(0.33, 0.055, 0.024), "hdg_hold", "Heading Stabilizer", "",
+	_add_toggle_switch(root, Vector3(0.33, 0.055, 0.018), "hdg_hold", "Heading Stabilizer", "",
 		func(): state.heading_hold = not state.heading_hold; state.emit_signal("state_changed", "thrust"),
 		func(): return state.heading_hold,
 		func(): return "LOCKED" if state.heading_hold else "FREE"
 	)
 	# Red All-Stop Emergency Button
-	_add_push_button(root, Vector3(0.34, -0.055, 0.024), "all_stop", "Emergency All Stop", "Space",
+	_add_push_button(root, Vector3(0.34, -0.055, 0.018), "all_stop", "Emergency All Stop", "Space",
 		Color(0.95, 0.16, 0.12),
 		func(): state.trigger_all_stop()
 	)
@@ -470,10 +472,9 @@ func _build_left_crt_console() -> void:
 	root.rotation_degrees = Vector3(-24.0, 32.0, 0.0)
 	add_child(root)
 
-	# Angled console bay
-	_add_box(root, Vector3(0.0, -0.02, -0.10), Vector3(0.52, 0.34, 0.22), _mat_panel)
-	# Recessed CRT bezel frame
-	_add_box(root, Vector3(-0.055, 0.015, 0.012), Vector3(0.32, 0.24, 0.036), _mat_dark_iron)
+	if not _using_glb_shell:
+		_add_box(root, Vector3(0.0, -0.02, -0.10), Vector3(0.52, 0.34, 0.22), _mat_panel)
+		_add_box(root, Vector3(-0.055, 0.015, 0.012), Vector3(0.32, 0.24, 0.036), _mat_dark_iron)
 
 	# Live CRT Screen Surface
 	crt_material = ShaderMaterial.new()
@@ -484,38 +485,38 @@ func _build_left_crt_console() -> void:
 	var quad := QuadMesh.new()
 	quad.size = Vector2(0.275, 0.205)
 	screen_mesh.mesh = quad
-	screen_mesh.position = Vector3(-0.055, 0.015, 0.032)
+	screen_mesh.position = Vector3(-0.055, 0.015, 0.016)
 	screen_mesh.material_override = crt_material
 	root.add_child(screen_mesh)
 
 	# Click CRT screen directly to zoom pilot head in/out for inspection!
-	_add_screen_focus_zone(root, Vector3(-0.055, 0.015, 0.034), Vector3(0.27, 0.20, 0.02),
+	_add_screen_focus_zone(root, Vector3(-0.055, 0.015, 0.020), Vector3(0.27, 0.20, 0.02),
 		"crt_focus", "CRT Camera Monitor", "V",
 		func(): if on_focus_requested.is_valid(): on_focus_requested.call("crt")
 	)
 
-	_add_tape(root, Vector3(-0.055, -0.118, 0.016), Vector2(0.16, 0.028), "res://assets/textures/cockpit/tape_cameras.png")
+	_add_tape(root, Vector3(-0.055, -0.122, 0.010), Vector2(0.16, 0.028), "res://assets/textures/cockpit/tape_cameras.png")
 
 	# 4 Switchable Exterior Camera View Buttons + Status LEDs right beside CRT
 	var cam_labels: Array[String] = ["CAM 1: Bow Forward", "CAM 2: Belly Seafloor", "CAM 3: Stern Rear", "CAM 4: Mast Zoom"]
 	for i in range(4):
 		var by: float = 0.095 - float(i) * 0.048
 		var idx: int = i
-		var btn_inter := _add_push_button(root, Vector3(0.145, by, 0.020), "cam_%d" % i, cam_labels[i], str(i + 1),
+		var btn_inter := _add_push_button(root, Vector3(0.145, by, 0.014), "cam_%d" % i, cam_labels[i], str(i + 1),
 			Color(0.22, 0.85, 0.52),
 			func(): state.set_camera(idx)
 		)
-		var led_mat := _add_warning_lamp(root, Vector3(0.190, by, 0.016), 0.009)
+		var led_mat := _add_warning_lamp(root, Vector3(0.190, by, 0.010), 0.009)
 		btn_inter.set_led(led_mat, Color(0.25, 1.0, 0.48), Color(0.06, 0.12, 0.08))
 		btn_inter.get_value = func(): return state.active_camera == idx
 		btn_inter.get_status_text = func(): return "ACTIVE" if state.active_camera == idx else "SELECT"
 
 	# Below-CRT Bezel Controls: Photo Snap [F] & Display Mode [M]
-	_add_push_button(root, Vector3(0.145, -0.100, 0.020), "crt_snap", "Capture Evidence Photo", "F",
+	_add_push_button(root, Vector3(0.145, -0.100, 0.014), "crt_snap", "Capture Evidence Photo", "F",
 		Color(1.0, 0.68, 0.18),
 		func(): state.request_photo_snap()
 	)
-	var mode_btn := _add_push_button(root, Vector3(0.195, -0.100, 0.020), "crt_mode", "Cycle CRT Display Mode", "M",
+	var mode_btn := _add_push_button(root, Vector3(0.195, -0.100, 0.014), "crt_mode", "Cycle CRT Display Mode", "M",
 		Color(0.35, 0.80, 1.0),
 		func(): state.cycle_crt_mode()
 	)
@@ -532,8 +533,9 @@ func _build_far_left_ballast_wing() -> void:
 	root.rotation_degrees = Vector3(-22.0, 62.0, 0.0)
 	add_child(root)
 
-	_add_box(root, Vector3(0.0, -0.02, -0.09), Vector3(0.46, 0.34, 0.20), _mat_panel)
-	_add_tape(root, Vector3(-0.08, 0.115, 0.014), Vector2(0.15, 0.030), "res://assets/textures/cockpit/tape_ballast.png")
+	if not _using_glb_shell:
+		_add_box(root, Vector3(0.0, -0.02, -0.09), Vector3(0.46, 0.34, 0.20), _mat_panel)
+	_add_tape(root, Vector3(-0.08, 0.115, 0.010), Vector2(0.15, 0.030), "res://assets/textures/cockpit/tape_ballast.png")
 
 	# Heavy Mechanical Ballast Dive/Ascend Lever
 	_add_mechanical_lever(root, Vector3(-0.08, -0.01, 0.015), "ballast_lever", "Ballast Dive / Ascend", "Q/E",
@@ -590,48 +592,47 @@ func _build_right_sonar_console() -> void:
 	root.rotation_degrees = Vector3(-24.0, -32.0, 0.0)
 	add_child(root)
 
-	_add_box(root, Vector3(0.0, -0.02, -0.10), Vector3(0.52, 0.34, 0.22), _mat_panel)
+	if not _using_glb_shell:
+		_add_box(root, Vector3(0.0, -0.02, -0.10), Vector3(0.52, 0.34, 0.22), _mat_panel)
+		var bezel := _add_cylinder(root, Vector3(-0.045, 0.010, 0.014), 0.132, 0.030, _mat_dark_iron)
+		bezel.rotation_degrees = Vector3(90.0, 0.0, 0.0)
 
-	# Heavy circular sonar shroud bezel
-	var bezel := _add_cylinder(root, Vector3(-0.045, 0.010, 0.014), 0.132, 0.030, _mat_dark_iron)
-	bezel.rotation_degrees = Vector3(90.0, 0.0, 0.0)
-
-	# Live Circular Phosphor Sonar Display
+	# Live Circular Phosphor Sonar Display recessed cleanly inside the GLB hollow circular ring
 	sonar_material = ShaderMaterial.new()
 	sonar_material.shader = load("res://shaders/sonar_scope.gdshader") as Shader
 
 	var scope_mesh := MeshInstance3D.new()
 	scope_mesh.name = "SonarScopeMesh"
 	var quad := QuadMesh.new()
-	quad.size = Vector2(0.245, 0.245)
+	quad.size = Vector2(0.240, 0.240)
 	scope_mesh.mesh = quad
-	scope_mesh.position = Vector3(-0.045, 0.010, 0.032)
+	scope_mesh.position = Vector3(-0.045, 0.010, 0.016)
 	scope_mesh.material_override = sonar_material
 	root.add_child(scope_mesh)
 
-	_add_screen_focus_zone(root, Vector3(-0.045, 0.010, 0.035), Vector3(0.24, 0.24, 0.02),
+	_add_screen_focus_zone(root, Vector3(-0.045, 0.010, 0.022), Vector3(0.24, 0.24, 0.02),
 		"sonar_focus", "Active/Passive Sonar Scope", "V",
 		func(): if on_focus_requested.is_valid(): on_focus_requested.call("sonar")
 	)
 
-	_add_tape(root, Vector3(-0.045, -0.135, 0.014), Vector2(0.13, 0.026), "res://assets/textures/cockpit/tape_sonar.png")
+	_add_tape(root, Vector3(-0.045, -0.140, 0.010), Vector2(0.13, 0.026), "res://assets/textures/cockpit/tape_sonar.png")
 
 	# 3 Knurled Rotary Knobs beside Sonar Scope
-	_add_rotary_knob(root, Vector3(0.155, 0.088, 0.020), "sonar_range", "Sonar Scan Range", "",
+	_add_rotary_knob(root, Vector3(0.155, 0.088, 0.016), "sonar_range", "Sonar Scan Range", "",
 		func(step: int):
 			state.sonar_range_idx = (state.sonar_range_idx + step + SubmarineState.SONAR_RANGES.size()) % SubmarineState.SONAR_RANGES.size()
 			state.emit_signal("state_changed", "sonar_range"),
 		func(): return float(state.sonar_range_idx) / float(SubmarineState.SONAR_RANGES.size() - 1),
 		func(): return "%dm" % int(state.get_sonar_range())
 	)
-	_add_rotary_knob(root, Vector3(0.155, 0.008, 0.020), "sonar_mode", "Sonar Mode", "",
+	_add_rotary_knob(root, Vector3(0.155, 0.008, 0.016), "sonar_mode", "Sonar Mode", "",
 		func(step: int):
 			state.sonar_mode = (state.sonar_mode + step + SubmarineState.SONAR_MODE_NAMES.size()) % SubmarineState.SONAR_MODE_NAMES.size()
 			state.emit_signal("state_changed", "sonar_mode"),
 		func(): return float(state.sonar_mode) / float(SubmarineState.SONAR_MODE_NAMES.size() - 1),
 		func(): return SubmarineState.SONAR_MODE_NAMES[state.sonar_mode]
 	)
-	_add_rotary_knob(root, Vector3(0.155, -0.072, 0.020), "sonar_ping_knob", "Sonar Ping / Sweep Speed", "P",
+	_add_rotary_knob(root, Vector3(0.155, -0.072, 0.016), "sonar_ping_knob", "Sonar Ping / Sweep Speed", "P",
 		func(step: int):
 			if step == 0:
 				state.request_sonar_ping()
@@ -654,8 +655,9 @@ func _build_far_right_throttle_wing() -> void:
 	root.rotation_degrees = Vector3(-22.0, -62.0, 0.0)
 	add_child(root)
 
-	_add_box(root, Vector3(0.0, -0.02, -0.09), Vector3(0.46, 0.34, 0.20), _mat_panel)
-	_add_tape(root, Vector3(-0.07, 0.115, 0.014), Vector2(0.15, 0.030), "res://assets/textures/cockpit/tape_throttle.png")
+	if not _using_glb_shell:
+		_add_box(root, Vector3(0.0, -0.02, -0.09), Vector3(0.46, 0.34, 0.20), _mat_panel)
+	_add_tape(root, Vector3(-0.07, 0.115, 0.010), Vector2(0.15, 0.030), "res://assets/textures/cockpit/tape_throttle.png")
 
 	# Heavy Mechanical Forward/Reverse Main Throttle Lever
 	_add_mechanical_lever(root, Vector3(-0.07, -0.01, 0.015), "throttle_lever", "Main Propulsion Throttle", "W/S",
@@ -670,14 +672,14 @@ func _build_far_right_throttle_wing() -> void:
 	)
 
 	# 2 Right-Wing Knurled Knobs (Sonar Gain & Hydrophone Audio Level)
-	_add_rotary_knob(root, Vector3(0.115, 0.055, 0.020), "sonar_gain", "Sonar Gain Sensitivity", "",
+	_add_rotary_knob(root, Vector3(0.115, 0.055, 0.016), "sonar_gain", "Sonar Gain Sensitivity", "",
 		func(step: int):
 			state.sonar_gain = clampf(state.sonar_gain + float(step) * 0.12, 0.1, 1.0)
 			state.emit_signal("state_changed", "sonar_gain"),
 		func(): return state.sonar_gain,
 		func(): return "%d%%" % roundi(state.sonar_gain * 100.0)
 	)
-	_add_rotary_knob(root, Vector3(0.115, -0.055, 0.020), "audio_gain", "Hydrophone / Cabin Audio", "",
+	_add_rotary_knob(root, Vector3(0.115, -0.055, 0.016), "audio_gain", "Hydrophone / Cabin Audio", "",
 		func(step: int):
 			state.audio_level = clampf(state.audio_level + float(step) * 0.12, 0.0, 1.0)
 			state.emit_signal("state_changed", "audio"),
@@ -687,44 +689,39 @@ func _build_far_right_throttle_wing() -> void:
 
 
 # ==============================================================================
-# 8. EXTERIOR FLOODLIGHTS (WITH SUBTLE VOLUMETRIC CONES) & INTERIOR LIGHTING
+# 8. EXTERIOR FLOODLIGHTS & INTERIOR LIGHTING
 # ==============================================================================
 func _build_exterior_floodlights() -> void:
 	var lights_root := Node3D.new()
 	lights_root.name = "ExteriorFloodlights"
 	add_child(lights_root)
 
-	# Visible lamp housings tucked right into the bottom corners of the forward viewport
+	# Clean twin exterior floodlights tucked outside lower hull (zero blocking geometry in viewport)
 	for side in [-1.0, 1.0]:
-		var pos := Vector3(side * 0.48, -0.24, -1.44)
-		var housing := _add_cylinder(lights_root, pos, 0.068, 0.12, _mat_dark_iron)
+		var pos := Vector3(side * 0.62, -0.34, -1.52)
+		var housing := _add_cylinder(lights_root, pos, 0.055, 0.10, _mat_dark_iron)
 		housing.rotation_degrees = Vector3(90.0, 0.0, 0.0)
 
 		var spot := SpotLight3D.new()
 		spot.position = pos + Vector3(0.0, 0.0, -0.08)
 		spot.rotation_degrees = Vector3(-6.0, -side * 5.0, 0.0)
-		spot.light_color = Color(0.84, 0.94, 1.0)
-		spot.light_energy = 11.5
-		spot.spot_range = 105.0
-		spot.spot_angle = 38.0
-		spot.spot_attenuation = 1.15
-		spot.shadow_enabled = false # Keeps laptop FPS smooth!
+		spot.light_color = Color(0.86, 0.95, 1.0)
+		spot.light_energy = 12.5
+		spot.spot_range = 115.0
+		spot.spot_angle = 40.0
+		spot.spot_attenuation = 1.1
+		spot.shadow_enabled = false
 		lights_root.add_child(spot)
-
-		var cone := _make_light_cone(pos + Vector3(0.0, 0.0, -0.08), Vector3(-6.0, -side * 5.0, 0.0))
-		lights_root.add_child(cone)
 
 		if side < 0.0:
 			port_flood = spot
-			port_cone = cone
 		else:
 			stbd_flood = spot
-			stbd_cone = cone
 
 	# Auxiliary upper long-range narrow inspection spotlight
 	aux_spot = SpotLight3D.new()
 	aux_spot.name = "AuxSpotLight"
-	aux_spot.position = Vector3(0.0, 0.72, -1.45)
+	aux_spot.position = Vector3(0.0, 0.72, -1.50)
 	aux_spot.rotation_degrees = Vector3(-4.0, 0.0, 0.0)
 	aux_spot.light_color = Color(1.0, 0.96, 0.88)
 	aux_spot.light_energy = 16.0
