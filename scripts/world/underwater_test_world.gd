@@ -166,16 +166,12 @@ func _build_seafloor_terrain() -> void:
 			var idx: int = iz * (grid_n + 1) + ix
 			verts[idx] = Vector3(x, y, z)
 
-			# Estimate slope for automatic silt vs dark jagged basalt coloring
+			# Pack biome weights for seafloor_terrain.gdshader (r=sand, g=basalt, b=abyss, a=ao)
 			var hx: float = _sample_seafloor_y(x + 2.5, z) - y
 			var hz: float = _sample_seafloor_y(x, z + 2.5) - y
 			var slope: float = clampf(Vector2(hx, hz).length() / 2.8, 0.0, 1.0)
-			var depth_dark: float = clampf((-y - 45.0) / 200.0, 0.0, 1.0)
-
-			var silt := Color(0.24, 0.28, 0.29)
-			var basalt := Color(0.11, 0.13, 0.15)
-			var abyss := Color(0.05, 0.06, 0.08)
-			colors[idx] = silt.lerp(basalt, smoothstep(0.25, 0.75, slope)).lerp(abyss, depth_dark * 0.7)
+			var depth_dark: float = clampf((-y - 45.0) / 190.0, 0.0, 1.0)
+			colors[idx] = Color(1.0 - slope, slope, depth_dark, 0.90)
 
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -204,10 +200,15 @@ func _build_seafloor_terrain() -> void:
 
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.roughness = 0.94
-	mat.metallic = 0.05
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://shaders/seafloor_terrain.gdshader") as Shader
+	mat.set_shader_parameter("sand_albedo_tex", load("res://assets/textures/seafloor/sand_albedo.png"))
+	mat.set_shader_parameter("sand_normal_tex", load("res://assets/textures/seafloor/sand_normal.png"))
+	mat.set_shader_parameter("basalt_albedo_tex", load("res://assets/textures/seafloor/basalt_albedo.png"))
+	mat.set_shader_parameter("basalt_normal_tex", load("res://assets/textures/seafloor/basalt_normal.png"))
+	mat.set_shader_parameter("caustics_tex", load("res://assets/textures/seafloor/caustics.png"))
+	mat.set_shader_parameter("sun_direction", Vector3(0.35, 0.72, -0.58).normalized())
+	mat.set_shader_parameter("sun_energy", 1.1)
 	mi.material_override = mat
 	body.add_child(mi)
 

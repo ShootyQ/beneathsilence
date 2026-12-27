@@ -25,6 +25,8 @@ const LAUNCH_DURATION: float = 1.35
 var state := SubmarineState.new()
 
 var _ocean: OceanSystem
+var _seafloor: SeafloorChunkManager
+var _silt_kickup: GPUParticles3D
 var _cockpit: CockpitBuilder
 var _crt_rig: CrtCameraRig
 var _monitor: MeshInstance3D
@@ -162,6 +164,62 @@ func set_ocean(ocean_sys: OceanSystem) -> void:
 		_surf_btn.text = "Recover to Ship [F9]"
 
 
+func set_seafloor(sf: SeafloorChunkManager) -> void:
+	_seafloor = sf
+	if _silt_kickup == null:
+		_setup_silt_kickup()
+
+
+func _setup_silt_kickup() -> void:
+	# Soft textured silt dust cloud kicked up when thrusters pass within ~4.5 m of the seafloor
+	_silt_kickup = GPUParticles3D.new()
+	_silt_kickup.name = "SeafloorSiltKickup"
+	_silt_kickup.position = Vector3(0.0, -1.6, 1.4)
+	_silt_kickup.amount = 28
+	_silt_kickup.lifetime = 3.2
+	_silt_kickup.local_coords = false
+	_silt_kickup.emitting = false
+	_silt_kickup.visibility_aabb = AABB(Vector3(-12.0, -6.0, -12.0), Vector3(24.0, 14.0, 24.0))
+
+	var proc := ParticleProcessMaterial.new()
+	proc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	proc.emission_box_extents = Vector3(1.6, 0.4, 1.8)
+	proc.direction = Vector3(0.0, 0.45, 0.85).normalized()
+	proc.spread = 48.0
+	proc.initial_velocity_min = 0.6
+	proc.initial_velocity_max = 1.9
+	proc.gravity = Vector3(0.0, -0.08, 0.0)
+	proc.damping_min = 0.9
+	proc.damping_max = 1.5
+	proc.scale_min = 0.85
+	proc.scale_max = 2.6
+	var grad := Gradient.new()
+	grad.offsets = PackedFloat32Array([0.0, 0.22, 0.78, 1.0])
+	grad.colors = PackedColorArray([
+		Color(0.42, 0.46, 0.44, 0.0),
+		Color(0.38, 0.44, 0.43, 0.30),
+		Color(0.32, 0.39, 0.40, 0.14),
+		Color(0.28, 0.35, 0.37, 0.0),
+	])
+	var ramp := GradientTexture1D.new()
+	ramp.gradient = grad
+	proc.color_ramp = ramp
+	_silt_kickup.process_material = proc
+
+	var quad := QuadMesh.new()
+	quad.size = Vector2(1.4, 1.4)
+	var mat := StandardMaterial3D.new()
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_texture = load("res://assets/textures/seafloor/plume_puff.png") as Texture2D
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	mat.vertex_color_use_as_albedo = true
+	mat.roughness = 1.0
+	quad.material = mat
+	_silt_kickup.draw_pass_1 = quad
+	add_child(_silt_kickup)
+
+
 func set_active_control(active: bool) -> void:
 	_active_control = active
 	visible = active
@@ -185,6 +243,8 @@ func set_active_control(active: bool) -> void:
 		else:
 			_ambience.stop()
 	if not active:
+		if _silt_kickup != null:
+			_silt_kickup.emitting = false
 		_dragging_ctrl = null
 		_rmb_looking = false
 		_crosshair_mode = false
@@ -818,13 +878,30 @@ func _update_audio_and_hud(delta: float) -> void:
 		if _toast_timer <= 0.0 and _toast_panel != null:
 			_toast_panel.visible = false
 
+	var floor_alt: float = -1.0
+	var biome_str: String = ""
+	if _seafloor != null:
+		var floor_y: float = _seafloor.sample_height(global_position.x, global_position.z)
+		floor_alt = maxf(0.0, global_position.y - floor_y)
+		biome_str = _seafloor.get_biome_name_at(global_position.x, global_position.z)
+		if _silt_kickup != null:
+			var speed_factor: float = clampf((velocity.length() + absf(state.throttle_lever) * 2.5) / 5.0, 0.0, 1.0)
+			var near_floor: float = 1.0 - smoothstep(1.2, 5.2, floor_alt)
+			var kick: float = near_floor * speed_factor
+			_silt_kickup.emitting = (not _is_surfaced) and kick > 0.08
+			_silt_kickup.amount_ratio = clampf(kick, 0.1, 1.0)
+
 	if _status_label != null:
 		var fps: int = int(Engine.get_frames_per_second())
 		var dep_str: String = "SURFACE" if _is_surfaced else "DEP %.1fm" % state.depth_m
+		var extra: String = ""
+		if floor_alt >= 0.0:
+			extra = "  |  ALT %.0fm (%s)" % [floor_alt, biome_str]
 		_status_label.text = (
-			"SUBMERSIBLE MK-II  |  %d FPS  |  %s  |  HDG %03d°  |  SPD %.1f m/s  |  %s" % [
+			"SUBMERSIBLE MK-II  |  %d FPS  |  %s%s  |  HDG %03d°  |  SPD %.1f m/s  |  %s" % [
 				fps,
 				dep_str,
+				extra,
 				int(round(state.heading_deg)) % 360,
 				state.speed_mps,
 				SubmarineState.CAMERA_NAMES[state.active_camera],

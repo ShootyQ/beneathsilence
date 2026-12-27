@@ -14,7 +14,7 @@ extends Node3D
 var _sky: Sky
 var _sky_material: ShaderMaterial
 var _env: Environment
-var _seabed: MeshInstance3D
+var _seafloor: SeafloorChunkManager
 var _beacon_lights: Array[OmniLight3D] = []
 var _sub_active: bool = false
 
@@ -52,8 +52,7 @@ var _updating_sliders: bool = false
 func _ready() -> void:
 	_setup_environment()
 	_setup_sun()
-	_setup_compact_seabed()
-	_setup_underwater_world()
+	_setup_seafloor_streamer()
 
 	# Wire cross-references cleanly
 	ship.set_ocean(ocean)
@@ -61,8 +60,14 @@ func _ready() -> void:
 	ocean.set_mesh_focus_target(ship)
 	orbit_cam.set_target_and_ocean(ship, ocean)
 
+	if _seafloor != null:
+		_seafloor.set_focus_target(ship)
+		_seafloor.set_collision_enabled(false)
+
 	if submarine != null:
 		submarine.set_ocean(ocean)
+		if _seafloor != null:
+			submarine.set_seafloor(_seafloor)
 		submarine.recover_requested.connect(_recover_submarine)
 		submarine.set_active_control(false)
 
@@ -86,13 +91,18 @@ func _process(_delta: float) -> void:
 		var hdg: float = ship.get_heading_degrees()
 		var thr_pct: int = roundi(ship.throttle * 100.0)
 		var cam_name: String = orbit_cam.get_current_preset_name()
+		var depth_here: float = 0.0
+		var biome_here: String = ""
+		if _seafloor != null:
+			depth_here = maxf(0.0, -_seafloor.sample_height(ship.global_position.x, ship.global_position.z))
+			biome_here = _seafloor.get_biome_name_at(ship.global_position.x, ship.global_position.z)
 		_telemetry_label.text = (
 			"R/V SAVVY  |  %d FPS  |  %s\n" % [fps, _current_quality.to_upper()]
 			+ "SPD  %5.1f kts    HDG  %03d°    THR  %+d%%\n" % [kts, int(round(hdg)) % 360, thr_pct]
-			+ "CAM  %s    SEA  %s    SKY  %s" % [
+			+ "CAM  %s    DEPTH  %.0fm  (%s)" % [
 				cam_name,
-				_current_sea_state.capitalize(),
-				_current_lighting.capitalize(),
+				depth_here,
+				biome_here,
 			]
 		)
 
@@ -154,6 +164,9 @@ func _launch_submarine() -> void:
 	if _hud_layer != null:
 		_hud_layer.visible = false
 	ocean.set_mesh_focus_target(submarine)
+	if _seafloor != null:
+		_seafloor.set_focus_target(submarine)
+		_seafloor.set_collision_enabled(true)
 	submarine.launch_from_ship(ship)
 	_update_submarine_ocean_state()
 
@@ -165,6 +178,9 @@ func _recover_submarine() -> void:
 	submarine.set_active_control(false)
 	ocean.set_submarine_cutout(Vector3(0.0, -999.0, 0.0), 0.0, 0.0)
 	ocean.set_mesh_focus_target(ship)
+	if _seafloor != null:
+		_seafloor.set_focus_target(ship)
+		_seafloor.set_collision_enabled(false)
 	_restore_surface_environment()
 	ship.set_controls_enabled(true)
 	orbit_cam.set_active(true)
@@ -308,72 +324,11 @@ func _setup_sun() -> void:
 	sun_light.shadow_normal_bias = 1.2
 
 
-func _setup_underwater_world() -> void:
-	var builder := SeafloorWorldBuilder.new()
-	var res: Dictionary = builder.build_into(self, Vector3.ZERO)
-	_beacon_lights = res["beacons"]
-
-
-func _setup_compact_seabed() -> void:
-	# Outer bathymetric seabed skirt beyond the detailed 500x500 m dive seafloor so
-	# Beer-Lambert depth coloring stays continuous all the way to the horizon.
-	_seabed = MeshInstance3D.new()
-	_seabed.name = "CompactSeabed"
-
-	var grid_res: int = 56
-	var half_size: float = 1650.0
-	var noise := FastNoiseLite.new()
-	noise.seed = 4207
-	noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
-	noise.frequency = 0.0028
-	noise.fractal_octaves = 3
-
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-
-	var verts: Array[Vector3] = []
-	verts.resize((grid_res + 1) * (grid_res + 1))
-
-	for iz in range(grid_res + 1):
-		var tz: float = float(iz) / float(grid_res)
-		var z: float = lerpf(-half_size, half_size, tz)
-		for ix in range(grid_res + 1):
-			var tx: float = float(ix) / float(grid_res)
-			var x: float = lerpf(-half_size, half_size, tx)
-
-			var h: float = -56.0 + noise.get_noise_2d(x, z) * 20.0
-			# Push the outer skirt deep underneath the detailed dive seafloor & abyssal trench
-			var box_dist: float = maxf(absf(x), absf(z))
-			var inner_mask: float = 1.0 - smoothstep(235.0, 295.0, box_dist)
-			h = lerpf(h, -365.0, inner_mask)
-
-			verts[iz * (grid_res + 1) + ix] = Vector3(x, h, z)
-
-	for iz in range(grid_res):
-		for ix in range(grid_res):
-			var i00: int = iz * (grid_res + 1) + ix
-			var i10: int = i00 + 1
-			var i01: int = i00 + (grid_res + 1)
-			var i11: int = i01 + 1
-
-			st.add_vertex(verts[i00])
-			st.add_vertex(verts[i10])
-			st.add_vertex(verts[i11])
-
-			st.add_vertex(verts[i00])
-			st.add_vertex(verts[i11])
-			st.add_vertex(verts[i01])
-
-	st.generate_normals()
-	_seabed.mesh = st.commit()
-
-	var seabed_mat := StandardMaterial3D.new()
-	seabed_mat.albedo_color = Color(0.11, 0.14, 0.15)
-	seabed_mat.roughness = 0.96
-	seabed_mat.metallic = 0.0
-	_seabed.material_override = seabed_mat
-	_seabed.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(_seabed)
+func _setup_seafloor_streamer() -> void:
+	_seafloor = SeafloorChunkManager.new()
+	_seafloor.name = "SeafloorChunkManager"
+	add_child(_seafloor)
+	_beacon_lights = _seafloor.get_beacon_lights()
 
 
 func _apply_quality_preset(preset: String) -> void:
@@ -550,6 +505,8 @@ func _sync_atmosphere_and_sun() -> void:
 
 	var effective_sun_dir: Vector3 = Vector3(-0.35, 0.32, -0.88).normalized() if is_night else to_sun
 	ocean.set_sun_state(effective_sun_dir, _surface_sun_color, _surface_sun_energy)
+	if _seafloor != null:
+		_seafloor.set_sun_state(effective_sun_dir, _surface_sun_color, _surface_sun_energy)
 
 	if _sub_active:
 		_update_submarine_ocean_state()
