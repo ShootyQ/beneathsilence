@@ -258,16 +258,9 @@ func populate(parent: Node3D, terrain: SeafloorTerrainMath, coord: Vector2i, chu
 			var mm := MultiMesh.new()
 			mm.transform_format = MultiMesh.TRANSFORM_3D
 			mm.mesh = meshes[kind]
-			mm.use_custom_data = true
 			mm.instance_count = transforms.size()
 			for i in range(transforms.size()):
 				mm.set_instance_transform(i, transforms[i])
-				var p: Vector3 = transforms[i].origin
-				var color_seed := absi(hash(Vector3i(roundi((p.x + origin.x) * 31), roundi(p.y * 31), roundi((p.z + origin.y) * 31))))
-				var variant := color_seed % 8
-				# Same variant everywhere a colony is rendered, including with LOD.
-				var in_showcase := terrain.showcase_weight(p.x + origin.x, p.z + origin.y) > .35
-				mm.set_instance_custom_data(i, Color(float(variant) / 7.0, .68 + float(color_seed % 29) / 100.0, 0.82 if in_showcase and kind < DETAIL_START else 0.0, 1.0))
 			var node := MultiMeshInstance3D.new()
 			node.name = "Reef_%s_%d" % [SPECIES[kind], tile]
 			node.multimesh = mm
@@ -358,11 +351,9 @@ func populate_showcase_arch(parent: Node3D, body: StaticBody3D, terrain: Seafloo
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.mesh = meshes[kind]
-		mm.use_custom_data = true
 		mm.instance_count = colonies[kind].size()
 		for i in range(mm.instance_count):
 			mm.set_instance_transform(i, colonies[kind][i])
-			mm.set_instance_custom_data(i, Color(float(rng.randi_range(0, 7)) / 7.0, .9, .82, 1.0))
 		var node := MultiMeshInstance3D.new()
 		node.name = "ArchCoral_" + SPECIES[kind]
 		node.multimesh = mm

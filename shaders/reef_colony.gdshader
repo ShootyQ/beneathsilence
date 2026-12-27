@@ -12,13 +12,11 @@ uniform float sway_height = 2.1;
 varying vec3 world_pos;
 varying vec3 world_normal;
 varying float colony_height;
-varying vec3 variant_data;
 
 void vertex() {
 	// Only the flexible golden fronds sway, and their base remains fixed.
 	vec3 center = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
 	colony_height = VERTEX.y;
-	variant_data = INSTANCE_CUSTOM.rgb;
 	float t = clamp(VERTEX.y / sway_height, 0.0, 1.0);
 	float phase = center.x * 0.42 + center.z * 0.25 + TIME * 1.15;
 	VERTEX.x += sin(phase + VERTEX.y) * t * t * sway_strength;
@@ -28,18 +26,11 @@ void vertex() {
 }
 
 void fragment() {
+	// Use the model's authored vertex colors as-is, with the same mild
+	// saturation treatment as the original reef material. No hue replacement.
 	vec3 base = COLOR.rgb;
 	float luma = dot(base, vec3(0.30, 0.59, 0.11));
-	vec3 palette[8] = {
-		vec3(0.92, 0.025, 0.24), vec3(0.98, 0.22, 0.018),
-		vec3(0.96, 0.63, 0.035), vec3(0.34, 0.055, 0.72),
-		vec3(0.026, 0.65, 0.52), vec3(0.35, 0.68, 0.035),
-		vec3(0.045, 0.22, 0.88), vec3(0.94, 0.78, 0.60)
-	};
-	vec3 vivid = palette[int(clamp(round(variant_data.x * 7.0), 0.0, 7.0))];
-	float tone = clamp(0.29 + sqrt(max(luma, 0.0)) * 1.17, 0.30, 1.0);
-	vec3 natural = clamp(mix(vec3(luma), base, 1.28), vec3(0.0), vec3(1.0));
-	ALBEDO = mix(natural, vivid * tone * variant_data.y, variant_data.z);
+	ALBEDO = clamp(mix(vec3(luma), base, 1.13), vec3(0.0), vec3(1.0));
 	// Gentle local occlusion at the colony base anchors it into the sand.
 	AO = mix(0.74, 1.0, smoothstep(0.0, 0.38, colony_height));
 	AO_LIGHT_AFFECT = 0.25;
