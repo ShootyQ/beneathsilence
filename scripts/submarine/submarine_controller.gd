@@ -7,6 +7,11 @@ extends CharacterBody3D
 ##   - Smooth pilot head-look (Right-Click drag OR Tab Crosshair mode) + Focus Zoom views (V / click screen)
 ##   - Integrated CRT multi-camera rig, 3D active/passive sonar, and procedural cockpit audio
 
+@export var use_cockpit_v2 := true
+const V2_EYE := Vector3(0.0, 0.01, 0.48)
+const V2_FOV := 56.0
+const V2_PITCH := -0.042
+
 @export var sea_surface_y: float = 0.0
 @export var max_forward_speed: float = 9.0
 @export var max_vertical_speed: float = 4.2
@@ -75,6 +80,7 @@ func _ready() -> void:
 
 	# Build Cockpit 07 geometry and all interactive controls
 	_cockpit = CockpitBuilder.new()
+	_cockpit.use_v2 = use_cockpit_v2
 	_cockpit.name = "Cockpit07"
 	add_child(_cockpit)
 	_cockpit.build(state, _toggle_or_set_focus)
@@ -82,8 +88,10 @@ func _ready() -> void:
 	# Pilot first-person eye camera inside the cockpit
 	_pilot_cam = Camera3D.new()
 	_pilot_cam.name = "PilotCamera"
-	_pilot_cam.position = Vector3(0.0, 0.02, 0.06)
-	_pilot_cam.fov = 68.0
+	_head_pitch = V2_PITCH if use_cockpit_v2 else -0.06
+	_pilot_cam.rotation.x = _head_pitch
+	_pilot_cam.position = V2_EYE if use_cockpit_v2 else Vector3(0.0, 0.02, 0.06)
+	_pilot_cam.fov = V2_FOV if use_cockpit_v2 else 68.0
 	_pilot_cam.near = 0.04
 	_pilot_cam.far = 420.0
 	_pilot_cam.current = true
@@ -171,7 +179,7 @@ func _toggle_or_set_focus(target: String) -> void:
 	else:
 		_focus_mode = target
 	_head_yaw = 0.0
-	_head_pitch = -0.06
+	_head_pitch = V2_PITCH if use_cockpit_v2 else -0.06
 	_show_toast("VIEW: %s" % _focus_mode.to_upper())
 
 
@@ -180,7 +188,7 @@ func _cycle_focus_view() -> void:
 	var idx: int = order.find(_focus_mode)
 	_focus_mode = order[(idx + 1) % order.size()]
 	_head_yaw = 0.0
-	_head_pitch = -0.06
+	_head_pitch = V2_PITCH if use_cockpit_v2 else -0.06
 	_show_toast("VIEW: %s" % _focus_mode.to_upper())
 
 
@@ -473,9 +481,9 @@ func _update_pilot_camera(delta: float) -> void:
 		_:
 			# Subtle underwater motion sway adds immersion without nausea
 			var bob: float = sin(Time.get_ticks_msec() * 0.0014) * 0.005
-			target_pos = Vector3(0.0, 0.02 + bob, 0.06)
+			target_pos = (V2_EYE if use_cockpit_v2 else Vector3(0.0, 0.02, 0.06)) + Vector3.UP * bob
 			target_rot = Vector3(_head_pitch, _head_yaw, 0.0)
-			target_fov = 68.0
+			target_fov = V2_FOV if use_cockpit_v2 else 68.0
 
 	var t: float = clampf(delta * 9.0, 0.0, 1.0)
 	_pilot_cam.position = _pilot_cam.position.lerp(target_pos, t)

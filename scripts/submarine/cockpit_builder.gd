@@ -2,7 +2,7 @@ class_name CockpitBuilder
 extends Node3D
 
 ## Procedurally builds Cockpit 07 matching the retro-analog deep-sea submersible layout:
-##   - 5-facet riveted steel pressure canopy + upper brow windows + scratched acrylic glass
+##   - 5-facet riveted steel pressure canopy + upper brow windows + clear apertures in v2
 ##   - Overhead gauge cluster (Depth, Hull, Battery, O2) + EXT LIGHTS & POWER BUS switches
 ##   - Far-Left Ballast lever + dive trim toggles
 ##   - Left-Center live CRT monitor + 4 camera-view buttons + Photo Snap + Mode
@@ -50,6 +50,9 @@ var _mat_rubber: StandardMaterial3D
 var _mat_brass: StandardMaterial3D
 var _mat_chrome: StandardMaterial3D
 var _mat_red_switch: StandardMaterial3D
+var use_v2 := true
+const CABIN_V2 = preload("res://assets/models/cockpit_v2/pressure_cabin.glb")
+const HELM_V2 = preload("res://assets/models/cockpit_v2/helm.glb")
 var _using_glb_shell: bool = false
 
 
@@ -57,8 +60,15 @@ func build(sub_state: SubmarineState, focus_cb: Callable) -> void:
 	state = sub_state
 	on_focus_requested = focus_cb
 	_create_materials()
-	_load_cockpit_shell()
-	_build_canopy_and_glass()
+	if use_v2:
+		# Actual open apertures. Reserve any optical effects for a future environment pass.
+		var cabin := CABIN_V2.instantiate()
+		cabin.name = "PressureCabinV2"
+		add_child(cabin)
+		_using_glb_shell = true
+	else:
+		_load_cockpit_shell()
+		_build_canopy_and_glass()
 	_build_overhead_console()
 	_build_center_console_and_yoke()
 	_build_left_crt_console()
@@ -193,6 +203,8 @@ func _create_materials() -> void:
 	_mat_red_switch.metallic = 0.15
 	_mat_red_switch.roughness = 0.40
 
+	if use_v2:
+		return
 	glass_material = ShaderMaterial.new()
 	glass_material.shader = load("res://shaders/cockpit_glass.gdshader") as Shader
 	glass_material.set_shader_parameter("grime_texture", load("res://assets/textures/cockpit/glass_grime.png"))
@@ -386,25 +398,29 @@ func _build_center_console_and_yoke() -> void:
 		_add_box(root, Vector3(0.0, -0.02, -0.10), Vector3(0.84, 0.34, 0.22), _mat_panel)
 		_add_box(root, Vector3(0.0, -0.16, 0.06), Vector3(0.24, 0.30, 0.24), _mat_canopy)
 
-	# Rubber accordion boot at base of yoke
-	for i in range(4):
-		var r_boot: float = lerpf(0.072, 0.042, float(i) / 3.0)
-		_add_cylinder(root, Vector3(0.0, -0.005 + float(i) * 0.022, 0.075), r_boot, 0.020, _mat_rubber)
+	if not use_v2:
+		# Rubber accordion boot at base of yoke
+		for i in range(4):
+			var r_boot: float = lerpf(0.072, 0.042, float(i) / 3.0)
+			_add_cylinder(root, Vector3(0.0, -0.005 + float(i) * 0.022, 0.075), r_boot, 0.020, _mat_rubber)
 
 	# Animated Dual-Grip Pilot Yoke
 	yoke_pivot = Node3D.new()
 	yoke_pivot.name = "PilotYokePivot"
-	yoke_pivot.position = Vector3(0.0, 0.065, 0.075)
+	yoke_pivot.position = Vector3(0.0, 0.012, 0.122) if use_v2 else Vector3(0.0, 0.065, 0.075)
 	root.add_child(yoke_pivot)
 
-	# Central yoke hub & crossbar
-	_add_box(yoke_pivot, Vector3(0.0, 0.02, 0.0), Vector3(0.095, 0.085, 0.085), _mat_dark_iron)
-	_add_box(yoke_pivot, Vector3(0.0, -0.01, 0.0), Vector3(0.32, 0.036, 0.036), _mat_dark_iron)
-	# Left & Right curved ergonomic grip horns
-	for sx in [-1.0, 1.0]:
-		var grip := _add_cylinder(yoke_pivot, Vector3(sx * 0.145, 0.085, 0.0), 0.026, 0.19, _mat_rubber)
-		grip.rotation_degrees = Vector3(12.0, 0.0, -sx * 14.0)
-		_add_box(yoke_pivot, Vector3(sx * 0.125, 0.165, 0.015), Vector3(0.055, 0.040, 0.046), _mat_dark_iron)
+	if use_v2:
+		yoke_pivot.add_child(HELM_V2.instantiate())
+	else:
+		# Central yoke hub & crossbar
+		_add_box(yoke_pivot, Vector3(0.0, 0.02, 0.0), Vector3(0.095, 0.085, 0.085), _mat_dark_iron)
+		_add_box(yoke_pivot, Vector3(0.0, -0.01, 0.0), Vector3(0.32, 0.036, 0.036), _mat_dark_iron)
+		# Left & Right curved ergonomic grip horns
+		for sx in [-1.0, 1.0]:
+			var grip := _add_cylinder(yoke_pivot, Vector3(sx * 0.145, 0.085, 0.0), 0.026, 0.19, _mat_rubber)
+			grip.rotation_degrees = Vector3(12.0, 0.0, -sx * 14.0)
+			_add_box(yoke_pivot, Vector3(sx * 0.125, 0.165, 0.015), Vector3(0.055, 0.040, 0.046), _mat_dark_iron)
 
 	# Interactive Thumb Buttons right on the yoke horns!
 	_add_push_button(yoke_pivot, Vector3(-0.118, 0.168, 0.042), "yoke_ping", "Yoke Sonar Ping", "P",
@@ -417,7 +433,8 @@ func _build_center_console_and_yoke() -> void:
 	)
 
 	# PROPULSION Sub-Panel (Left of Yoke)
-	_add_box(root, Vector3(-0.27, 0.02, 0.008), Vector3(0.22, 0.18, 0.014), _mat_cream_plate)
+	if not use_v2:
+		_add_box(root, Vector3(-0.27, 0.02, 0.008), Vector3(0.22, 0.18, 0.014), _mat_cream_plate)
 	_add_tape(root, Vector3(-0.27, -0.02, 0.018), Vector2(0.15, 0.032), "res://assets/textures/cockpit/tape_propulsion.png")
 
 	_add_toggle_switch(root, Vector3(-0.33, 0.055, 0.018), "thrusters", "Main Thrusters", "",
@@ -437,7 +454,8 @@ func _build_center_console_and_yoke() -> void:
 	)
 
 	# THRUST Sub-Panel (Right of Yoke)
-	_add_box(root, Vector3(0.27, 0.02, 0.008), Vector3(0.22, 0.18, 0.014), _mat_cream_plate)
+	if not use_v2:
+		_add_box(root, Vector3(0.27, 0.02, 0.008), Vector3(0.22, 0.18, 0.014), _mat_cream_plate)
 	_add_tape(root, Vector3(0.27, -0.02, 0.018), Vector2(0.14, 0.032), "res://assets/textures/cockpit/tape_thrust.png")
 
 	_add_toggle_switch(root, Vector3(0.21, 0.055, 0.018), "strafe", "Lateral Strafe Mode", "",
