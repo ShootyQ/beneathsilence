@@ -24,6 +24,8 @@ var _mouse_turn := 0.0
 var _vertical_command := 0.0
 var _direct_vertical := 0.0
 var _vertical_was_active := false
+var _pitch_input_was_active := false
+var _assist_auto_level_preference := false
 var _lever_pulse := 0.0
 var _lever_pulse_id := ""
 var _stop_latch := false
@@ -97,6 +99,9 @@ var _hints_panel: PanelContainer
 
 
 func _ready() -> void:
+	# Assisted exploration defaults to holding the viewing angle, not leveling.
+	if assisted_piloting:
+		state.auto_level = _assist_auto_level_preference
 	motion_mode = CharacterBody3D.MOTION_MODE_FLOATING
 	collision_layer = 2
 	collision_mask = 1
@@ -166,7 +171,7 @@ func _ready() -> void:
 		Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 		if _ambience != null:
 			_ambience.play()
-		_show_toast("Hold RMB and steer to drive • Release to hover • Q/E dive/rise")
+		_show_toast("Hold RMB and steer to drive • Release to hold angle and depth")
 	else:
 		set_active_control(false)
 
@@ -531,6 +536,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				_drag_accum = 0.0
 				_play_control_sfx("knob")
 		elif assisted_piloting and _focus_mode == "cockpit" and (_crosshair_mode or _rmb_looking):
+			if _stop_latch:
+				return
 			_mouse_turn = clampf(_mouse_turn - mm.relative.x * .0032, -.65, .65)
 			_aim_pitch = clampf(_aim_pitch - mm.relative.y * .0028, -MAX_ASSIST_PITCH, MAX_ASSIST_PITCH)
 			_head_yaw = 0.0
@@ -543,7 +550,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 # Hold RMB to engage forward propulsion and capture the mouse; release for
-# automatic braking and immediate access to the physical cockpit switches.
+# automatic braking, observation-angle hold, and access to cockpit switches.
 func _set_right_mouse(pressed: bool) -> void:
 	if pressed == _rmb_looking:
 		return
@@ -558,7 +565,11 @@ func _set_right_mouse(pressed: bool) -> void:
 		_head_pitch = V2_PITCH if use_cockpit_v2 else -0.06
 		Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
 	else:
+		_capture_observation_pitch()
 		_mouse_turn = 0.0
+		if state.heading_hold:
+			_yaw_vel = 0.0
+			state.steer_yaw = 0.0
 		if not _crosshair_mode:
 			Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 			Input.warp_mouse(_rmb_cursor_pos)
@@ -585,12 +596,24 @@ func _process(delta: float) -> void:
 			print("Cockpit frame ", _startup_frames, " | physics ", Engine.get_physics_frames(), " | drawn ", Engine.get_frames_drawn(), " | ", _status_label.text)
 
 
+# Freeze the *actual* hull pitch at release, not the slightly-ahead mouse
+# target. Surface wave riding is intentionally exempt from attitude hold.
+func _capture_observation_pitch() -> void:
+	if not assisted_piloting:
+		return
+	if _is_surfaced:
+		_aim_pitch = 0.0
+	elif not state.auto_level:
+		_aim_pitch = clampf(_surf_pitch, -MAX_ASSIST_PITCH, MAX_ASSIST_PITCH)
+
+
 func _reset_assist() -> void:
 	_aim_pitch = 0.0
 	_mouse_turn = 0.0
 	_vertical_command = 0.0
 	_direct_vertical = 0.0
 	_vertical_was_active = false
+	_pitch_input_was_active = false
 	_lever_pulse = 0.0
 	_lever_pulse_id = ""
 	_stop_latch = false
@@ -599,11 +622,14 @@ func _reset_assist() -> void:
 func _set_assisted_piloting(enabled: bool) -> void:
 	if _rmb_looking:
 		_set_right_mouse(false)
+	if assisted_piloting:
+		_assist_auto_level_preference = state.auto_level
 	assisted_piloting = enabled
 	state.trigger_all_stop()
 	_reset_assist()
 	state.depth_hold = true
-	state.auto_level = true
+	state.auto_level = _assist_auto_level_preference if enabled else true
+	_capture_observation_pitch()
 	_target_hold_y = global_position.y
 	_update_hint_text()
 	_show_toast("ASSISTED PILOTING — HOLD TO MOVE" if enabled else "MANUAL PILOTING — LATCHED THROTTLE / BALLAST")
@@ -612,6 +638,7 @@ func _set_assisted_piloting(enabled: bool) -> void:
 func _on_pilot_state_changed(key: String) -> void:
 	if key == "all_stop":
 		_reset_assist()
+		_capture_observation_pitch()
 		_stop_latch = true
 		_yaw_vel = 0.0
 		state.steer_yaw = 0.0
@@ -621,6 +648,10 @@ func _on_pilot_state_changed(key: String) -> void:
 		_target_hold_y = global_position.y
 	elif key == "ballast" and state.depth_hold:
 		_target_hold_y = global_position.y
+	elif key == "trim" and assisted_piloting:
+		_assist_auto_level_preference = state.auto_level
+		_capture_observation_pitch()
+		_show_toast("AUTO LEVEL ON — RETURN TO HORIZONTAL WHEN IDLE" if state.auto_level else "ATTITUDE HOLD ON — KEEP YOUR VIEWING ANGLE")
 
 
 func _arm_lever_pulse() -> void:
@@ -658,7 +689,6 @@ func _apply_assisted_inputs(delta: float, forward: float, turn: float, vertical:
 		turn = 0
 		tilt = 0
 		_mouse_turn = 0.0
-		_aim_pitch = 0.0
 		lever_id = ""
 	if not is_zero_approx(forward):
 		state.brake_hold = false
@@ -676,6 +706,10 @@ func _apply_assisted_inputs(delta: float, forward: float, turn: float, vertical:
 	if lever_id == "ballast_lever" and is_zero_approx(vertical):
 		vertical = state.ballast_lever
 	_direct_vertical = vertical if powered else 0.0
+	var pitch_input_active := advancing or absf(_direct_vertical) > .01
+	if _pitch_input_was_active and not pitch_input_active:
+		_capture_observation_pitch()
+	_pitch_input_was_active = pitch_input_active
 	if absf(vertical) > .01:
 		state.emergency_blow = false
 		_vertical_command = vertical
@@ -767,7 +801,10 @@ func _update_underwater_physics(delta: float) -> void:
 	if not prop_ok:
 		target_yaw_vel *= 0.25
 	var yaw_damp: float = (10.0 if state.heading_hold else 5.0) if assisted_piloting else (4.5 if state.heading_hold else 1.8)
-	_yaw_vel = lerpf(_yaw_vel, target_yaw_vel, clampf(delta * yaw_damp, 0.0, 1.0))
+	if assisted_piloting and state.heading_hold and absf(target_yaw_vel) < .001:
+		_yaw_vel = 0.0 # No heading creep when the pilot stops steering.
+	else:
+		_yaw_vel = lerpf(_yaw_vel, target_yaw_vel, clampf(delta * yaw_damp, 0.0, 1.0))
 	_heading_rad += _yaw_vel * delta
 
 	# Horizontal thrust in world-horizon plane so surface waves don't tilt forward velocity into sky/seabed
@@ -824,7 +861,7 @@ func _update_underwater_physics(delta: float) -> void:
 				velocity.y = _heave_vel
 				_update_surface_wave_attitude(delta, 1.0)
 		else:
-			# Submerged 6-DOF piloting — smoothly level surface wave roll/pitch back to 0
+			# Submerged 6-DOF piloting — preserve pilot pitch and settle wave roll.
 			_surf_pitch = lerpf(_surf_pitch, _assisted_body_pitch() if assisted_piloting else 0.0, clampf(delta * 4.5, 0.0, 1.0))
 			_surf_roll = lerpf(_surf_roll, 0.0, clampf(delta * 3.5, 0.0, 1.0))
 
@@ -847,6 +884,8 @@ func _update_underwater_physics(delta: float) -> void:
 			# Seamless breach back onto the ocean surface when ascending
 			if global_position.y >= surface_float_y - 0.18 and (velocity.y > 0.05 or state.emergency_blow or state.ballast_lever > 0.08):
 				_is_surfaced = true
+				if assisted_piloting:
+					_aim_pitch = 0.0
 				state.emergency_blow = false
 				state.depth_hold = assisted_piloting
 				_target_hold_y = global_position.y
@@ -1277,7 +1316,7 @@ func _build_hud() -> void:
 func _update_hint_text() -> void:
 	if _hints_label == null:
 		return
-	_hints_label.text = ("Hold RMB + Mouse to Drive • W/S Move • A/D Turn • Q/E Dive/Rise • V Focus • F8 Manual • H Hide" if assisted_piloting else "W/S Throttle • A/D Turn • Q/E Ballast • Tab Aim • RMB Look • V Focus • F8 Assist • H Hide")
+	_hints_label.text = ("Hold RMB + Mouse to Drive • Release to Hold View • Q/E Dive/Rise • V Focus • F8 Manual • H Hide" if assisted_piloting else "W/S Throttle • A/D Turn • Q/E Ballast • Tab Aim • RMB Look • V Focus • F8 Assist • H Hide")
 
 
 func _make_panel() -> PanelContainer:

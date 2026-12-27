@@ -14,7 +14,7 @@ The submarine starts in Assisted mode. All 37 cockpit interactions remain in the
 | Space | All stop; release movement keys before resuming |
 | F8 | Toggle original latched manual throttle/ballast controls |
 
-Assisted mode brakes quickly on release and automatically levels the hull. The existing depth hold and auto level switches control those respective assists. The throttle and ballast levers can still be dragged while held or nudged with the mouse wheel. Other switches, instruments, key shortcuts and camera focus views remain unchanged.
+Assisted mode brakes quickly on release and holds the actual pitch, heading, and depth at the time of release. The existing Pitch/Roll Stabilizer switch starts OFF in assisted mode; turn it ON to return to horizontal when idle. Auto Depth-Hold and Heading Hold still govern their respective assists. The surface still rides waves, and F8 manual mode remains available. The throttle and ballast levers can still be dragged while held or nudged with the mouse wheel. Other switches, instruments, key shortcuts and camera focus views remain unchanged.
 
 The surface-water fragment exclusion is now a cabin-shaped, hull-local volume, oriented with heading, pitch and roll. It is active during deployment and while piloting, independent of camera depth. The viewports retain clear glass. Recovery disables the exclusion.
 
@@ -22,4 +22,10 @@ Regression test: `godot --headless --path . --script res://tools/cockpit_generat
 
 ## Hold-to-drive update
 
-Hold **right mouse button** to propel forward and steer with mouse movement. No W key is required. Move the mouse up or down to point the nose toward the desired depth, and left or right to turn. Release RMB to brake, auto-level and hover, while restoring the free cursor for the existing cockpit controls (unless Tab captured mode was enabled). W/S, Q/E, A/D and F8 manual mode continue to work. Space all-stop requires releasing RMB before it will drive again.
+Hold **right mouse button** to propel forward and steer with mouse movement. No W key is required. Move the mouse up or down to point the nose toward the desired depth, and left or right to turn. Release RMB to brake, hold the current viewing angle and hover, while restoring the free cursor for the existing cockpit controls (unless Tab captured mode was enabled). W/S, Q/E, A/D and F8 manual mode continue to work. Space all-stop requires releasing RMB before it will drive again.
+
+## Observation attitude hold (Phase 1)
+
+Point the bow at a reef or wreck, then release RMB to keep it framed without steering or thrust. Pitch is captured from the actual hull orientation (rather than the mouse target), horizontal thrust brakes, depth is held, and the free cursor returns for cockpit interaction and photography. The heading stabilizer prevents heading creep. Flip the existing Pitch/Roll Stabilizer switch on the far-left ballast panel to smoothly level when idle. The switch can be turned back off to hold the new angle. Space also holds the current angle while stopping propulsion. Surface wave riding is unchanged.
+
+Regression: `godot --headless --path . --script res://tools/cockpit_generation/test_right_mouse_drive.gd` exercises the live OceanSystem physics branch, release mid-turn, exact pitch/heading/depth hold, angled camera photo requests, and the all-stop latch. `test_piloting.gd` also exercises the physical stabilizer switch and manual-mode fallback.
