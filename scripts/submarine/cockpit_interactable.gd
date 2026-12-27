@@ -32,6 +32,8 @@ var _led_material: StandardMaterial3D
 var _led_color_on: Color = Color(0.25, 1.0, 0.45)
 var _led_color_off: Color = Color(0.10, 0.14, 0.12)
 
+var guard: Node3D
+var _guard_time := 0.0
 var _hovered: bool = false
 var _press_anim: float = 0.0
 var _base_rot: Vector3 = Vector3.ZERO
@@ -97,8 +99,14 @@ func get_tooltip() -> String:
 	return "%s%s%s%s" % [display_name, key_str, status, action_hint]
 
 
-func interact_click() -> String:
+func press_visual() -> void:
 	_press_anim = 1.0
+	if guard != null:
+		_guard_time = 0.55
+
+
+func interact_click() -> String:
+	press_visual()
 	if on_activate.is_valid():
 		on_activate.call()
 	match kind:
@@ -126,6 +134,10 @@ func interact_drag(delta_y: float) -> void:
 
 
 func _process(delta: float) -> void:
+	if guard != null:
+		_guard_time = maxf(0.0, _guard_time - delta)
+		var open := _hovered or _guard_time > 0.0
+		guard.rotation.x = move_toward(guard.rotation.x, -1.82 if open else 0.0, delta * 12.0)
 	if _press_anim > 0.0:
 		_press_anim = maxf(0.0, _press_anim - delta * 6.5)
 
