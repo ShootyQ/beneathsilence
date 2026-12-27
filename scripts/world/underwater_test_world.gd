@@ -14,6 +14,7 @@ extends Node3D
 var _env: Environment
 var _sun_shafts: UnderwaterSunShafts
 var _audio_mgr: AtmosphereAudioManager
+var _fish_schools: FishSchoolManager
 var _beacon_lights: Array[OmniLight3D] = []
 var _noise_smooth := FastNoiseLite.new()
 var _noise_warp := FastNoiseLite.new()
@@ -46,6 +47,12 @@ func _ready() -> void:
 
 	# Position submarine facing the looming sunken wreck silhouette through the underwater haze
 	submarine.global_position = Vector3(0.0, -34.0, 0.0)
+
+	_fish_schools = FishSchoolManager.new()
+	_fish_schools.name = "FishSchoolManager"
+	add_child(_fish_schools)
+	_fish_schools.setup(submarine)
+	_fish_schools.recenter_around(Vector3(0.0, -28.0, -22.0))
 
 
 func _process(delta: float) -> void:

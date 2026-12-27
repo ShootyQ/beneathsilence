@@ -17,6 +17,7 @@ var _env: Environment
 var _seafloor: SeafloorChunkManager
 var _sun_shafts: UnderwaterSunShafts
 var _audio_mgr: AtmosphereAudioManager
+var _fish_schools: FishSchoolManager
 var _beacon_lights: Array[OmniLight3D] = []
 var _sub_active: bool = false
 var _last_submersion_t: float = 0.0
@@ -68,6 +69,10 @@ func _ready() -> void:
 	_audio_mgr.name = "AtmosphereAudioManager"
 	add_child(_audio_mgr)
 
+	_fish_schools = FishSchoolManager.new()
+	_fish_schools.name = "FishSchoolManager"
+	add_child(_fish_schools)
+
 	# Wire cross-references cleanly
 	ship.set_ocean(ocean)
 	ocean.set_ship_target(ship)
@@ -84,6 +89,10 @@ func _ready() -> void:
 			submarine.set_seafloor(_seafloor)
 		submarine.recover_requested.connect(_recover_submarine)
 		submarine.set_active_control(false)
+
+	if _fish_schools != null:
+		_fish_schools.setup(submarine, _seafloor, ocean)
+		_fish_schools.set_active(false)
 
 	_build_hud()
 
@@ -211,6 +220,9 @@ func _launch_submarine() -> void:
 		_seafloor.set_focus_target(submarine)
 		_seafloor.set_collision_enabled(true)
 	submarine.launch_from_ship(ship)
+	if _fish_schools != null:
+		_fish_schools.recenter_around(submarine.global_position)
+		_fish_schools.set_active(true)
 	_update_submarine_ocean_state()
 
 
@@ -226,6 +238,8 @@ func _recover_submarine() -> void:
 		_seafloor.set_collision_enabled(false)
 	if _sun_shafts != null:
 		_sun_shafts.visible = false
+	if _fish_schools != null:
+		_fish_schools.set_active(false)
 	_restore_surface_environment()
 	ship.set_controls_enabled(true)
 	orbit_cam.set_active(true)
