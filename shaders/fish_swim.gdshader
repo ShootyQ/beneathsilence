@@ -10,6 +10,7 @@ uniform sampler2D albedo_tex : source_color, filter_linear_mipmap, repeat_disabl
 uniform float rim_iridescence : hint_range(0.0, 1.0) = 0.22;
 uniform float color_vibrancy : hint_range(0.5, 1.8) = 1.15;
 uniform float marine_daylight = 1.0;
+uniform bool use_vertex_colors = false;
 
 varying float v_tint;
 varying float v_spine;
@@ -41,7 +42,7 @@ void vertex() {
 }
 
 void fragment() {
-	vec3 tex_col = texture(albedo_tex, UV).rgb;
+	vec3 tex_col = use_vertex_colors ? COLOR.rgb : texture(albedo_tex, UV).rgb;
 	// Subtle vibrancy & per-fish brightness diversity across the school
 	float luma = dot(tex_col, vec3(0.299, 0.587, 0.114));
 	vec3 vibrant = mix(vec3(luma), tex_col, color_vibrancy) * v_tint;

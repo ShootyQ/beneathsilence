@@ -79,11 +79,11 @@ func _test() -> void:
 	print("PASS: optical shader parameters, daylight-only rays, single-batch flecks with quality scaling and deep/night fade")
 	var fish := FishSchoolManager.new()
 	root.add_child(fish)
-	assert(fish._batches.size() == 6)
+	assert(fish._batches.size() == 8)
 	fish.set_daylight(0.0)
 	for batch in fish._batches:
 		assert(batch["mmi"].material_override.get_shader_parameter("marine_daylight") == 0.0)
-	print("PASS: all six existing fish species receive daylight cue without changing their population")
+	print("PASS: all eight fish species receive daylight cue")
 	fish.queue_free()
 	motes.queue_free()
 	shafts.queue_free()
