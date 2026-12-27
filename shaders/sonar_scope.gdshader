@@ -1,6 +1,7 @@
 shader_type spatial;
 render_mode unshaded;
 
+uniform float instrument_brightness : hint_range(0.0, 1.0) = 1.0;
 uniform float power_on : hint_range(0.0, 1.0) = 1.0;
 uniform int sonar_mode = 2; // 0=Off, 1=Passive, 2=Active Auto, 3=Manual
 uniform float sweep_angle = 0.0; // radians [0, TAU]
@@ -105,6 +106,6 @@ void fragment() {
 
 		float scan = 0.90 + 0.10 * sin(UV.y * 140.0 * 3.14159);
 		float edge_fade = smoothstep(0.985, 0.90, r);
-		ALBEDO = clamp(col * scan * edge_fade * power_on, 0.0, 1.5);
+		ALBEDO = instrument_brightness * clamp(col * scan * edge_fade * power_on, 0.0, 1.5);
 	}
 }
