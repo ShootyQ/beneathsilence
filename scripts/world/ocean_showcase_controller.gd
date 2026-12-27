@@ -231,7 +231,7 @@ func _recover_submarine() -> void:
 		return
 	_sub_active = false
 	submarine.set_active_control(false)
-	ocean.set_submarine_cutout(Vector3(0.0, -999.0, 0.0), 0.0, 0.0)
+	ocean.set_submarine_cutout(Transform3D.IDENTITY, false, 0.0)
 	ocean.set_mesh_focus_target(ship)
 	if _seafloor != null:
 		_seafloor.set_focus_target(ship)
@@ -276,14 +276,9 @@ func _update_submarine_ocean_state() -> void:
 	var sub_t: float = clampf((eye_submersion + 0.08) / 0.55, 0.0, 1.0)
 	_last_submersion_t = sub_t
 
-	# Keep the first-person cabin dry while riding/crossing waves, then restore full unbroken
-	# Snell's Window ceiling once submerged well below the troughs.
-	var cabin_center: Vector3 = submarine.to_global(Vector3(0.0, 0.0, -0.15))
-	var cutout_radius: float = 0.0
-	if absf(eye_pos.y - wave_y) < 3.4 and eye_submersion < 1.85:
-		var fade_out: float = 1.0 - smoothstep(1.15, 1.85, eye_submersion)
-		cutout_radius = 1.38 * fade_out
-	ocean.set_submarine_cutout(cabin_center, cutout_radius, sub_t)
+	# Follow the actual hull pose rather than the pilot eye. A fixed hull-local
+	# volume keeps the floor, side windows and overhead dry through waves and pitch.
+	ocean.set_submarine_cutout(submarine.global_transform, true, sub_t)
 
 	if _sun_shafts != null:
 		_sun_shafts.update_lighting(

@@ -43,7 +43,10 @@ uniform vec4 wake_trail[12]; // (world_x, world_z, age_0_to_1, speed_norm)
 
 // First-person submarine dry-cabin exclusion & underwater underside shading
 uniform vec3 sub_cabin_pos = vec3(0.0, -999.0, 0.0);
-uniform float sub_cabin_radius = 0.0;
+uniform bool sub_cabin_enabled = false;
+uniform vec3 sub_cabin_right = vec3(1, 0, 0);
+uniform vec3 sub_cabin_up = vec3(0, 1, 0);
+uniform vec3 sub_cabin_back = vec3(0, 0, 1);
 uniform float cam_underwater = 0.0;
 
 uniform sampler2D depth_texture : hint_depth_texture, repeat_disable, filter_nearest;
@@ -150,10 +153,15 @@ float linearize_depth(float raw_depth, vec2 screen_uv, mat4 inv_proj) {
 }
 
 void fragment() {
-	// Keep the first-person submarine cabin interior dry when floating/bobbing at the waterline
-	if (sub_cabin_radius > 0.01) {
-		vec3 d_sub = v_world_pos - sub_cabin_pos;
-		if (dot(d_sub, d_sub) < sub_cabin_radius * sub_cabin_radius) {
+	// Clip only inside the oriented pressure cabin, after wave displacement.
+	// The bow tapers from the side walls to the center windshield.
+	if (sub_cabin_enabled) {
+		vec3 d = v_world_pos - sub_cabin_pos;
+		vec3 local = vec3(dot(d, sub_cabin_right), dot(d, sub_cabin_up), dot(d, sub_cabin_back));
+		float bow_width = mix(0.66, 1.21, clamp((local.z + 1.37) / 0.56, 0.0, 1.0));
+		float half_width = mix(bow_width, 1.43, clamp((local.z + 0.81) / 0.65, 0.0, 1.0));
+		if (local.z > -1.37 && local.z < 1.12 &&
+			local.y > -1.07 && local.y < 0.91 && abs(local.x) < half_width) {
 			discard;
 		}
 	}

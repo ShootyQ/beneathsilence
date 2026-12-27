@@ -92,11 +92,15 @@ func set_mesh_focus_target(target: Node3D) -> void:
 	_mesh_focus_target = target
 
 
-func set_submarine_cutout(world_pos: Vector3, radius: float, cam_underwater: float) -> void:
+func set_submarine_cutout(sub_transform: Transform3D, enabled: bool, cam_underwater: float) -> void:
 	if _material == null:
 		return
-	_material.set_shader_parameter("sub_cabin_pos", world_pos)
-	_material.set_shader_parameter("sub_cabin_radius", radius)
+	var basis := sub_transform.basis.orthonormalized()
+	_material.set_shader_parameter("sub_cabin_pos", sub_transform.origin)
+	_material.set_shader_parameter("sub_cabin_right", basis.x)
+	_material.set_shader_parameter("sub_cabin_up", basis.y)
+	_material.set_shader_parameter("sub_cabin_back", basis.z)
+	_material.set_shader_parameter("sub_cabin_enabled", enabled)
 	_material.set_shader_parameter("cam_underwater", cam_underwater)
 
 

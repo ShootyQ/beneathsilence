@@ -16,6 +16,18 @@ const V2_PITCH := -0.042
 const LAUNCH_DURATION: float = 1.35
 
 @export var start_active: bool = true
+@export var assisted_piloting := true
+const MAX_ASSIST_PITCH := PI / 4.0
+const ASSIST_BRAKE := 8.0
+var _aim_pitch := 0.0
+var _mouse_turn := 0.0
+var _vertical_command := 0.0
+var _direct_vertical := 0.0
+var _vertical_was_active := false
+var _lever_pulse := 0.0
+var _lever_pulse_id := ""
+var _stop_latch := false
+var _hints_label: Label
 @export var sea_surface_y: float = 0.0
 @export var surface_freeboard_m: float = 0.92
 @export var max_forward_speed: float = 9.0
@@ -84,6 +96,7 @@ var _hints_panel: PanelContainer
 
 
 func _ready() -> void:
+	motion_mode = CharacterBody3D.MOTION_MODE_FLOATING
 	collision_layer = 2
 	collision_mask = 1
 
@@ -139,6 +152,7 @@ func _ready() -> void:
 	state.sonar_ping_requested.connect(_on_sonar_ping)
 	state.photo_snap_requested.connect(_on_photo_snap)
 	state.status_toast.connect(_show_toast)
+	state.state_changed.connect(_on_pilot_state_changed)
 
 	_heading_rad = rotation.y
 	_target_hold_y = global_position.y
@@ -151,7 +165,7 @@ func _ready() -> void:
 		Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 		if _ambience != null:
 			_ambience.play()
-		_show_toast("W to move  •  Right-drag to look  •  Click a switch")
+		_show_toast("W/S to move • Tab mouse steering • Q/E dive/rise")
 	else:
 		set_active_control(false)
 
@@ -245,6 +259,7 @@ func set_active_control(active: bool) -> void:
 	if not active:
 		if _silt_kickup != null:
 			_silt_kickup.emitting = false
+		_reset_assist()
 		_dragging_ctrl = null
 		_rmb_looking = false
 		_crosshair_mode = false
@@ -272,6 +287,7 @@ func launch_from_ship(ship: Node3D) -> void:
 	_surf_roll = 0.0
 	_heave_vel = -1.8
 	_yaw_vel = 0.0
+	_reset_assist()
 	velocity = Vector3.ZERO
 
 	global_position = Vector3(spawn_xz.x, wave_y + surface_freeboard_m + 2.3, spawn_xz.z)
@@ -282,7 +298,7 @@ func launch_from_ship(ship: Node3D) -> void:
 	state.steer_yaw = 0.0
 	state.steer_strafe = 0.0
 	state.steer_pitch = 0.0
-	state.depth_hold = false
+	state.depth_hold = assisted_piloting
 	state.emergency_blow = false
 	state.brake_hold = false
 	state.depth_m = 0.0
@@ -383,6 +399,7 @@ func _toggle_or_set_focus(target: String) -> void:
 		_focus_mode = "cockpit"
 	else:
 		_focus_mode = target
+	_mouse_turn = 0.0
 	_head_yaw = 0.0
 	_head_pitch = V2_PITCH if use_cockpit_v2 else -0.06
 	_show_toast("VIEW: %s" % _focus_mode.to_upper())
@@ -392,6 +409,7 @@ func _cycle_focus_view() -> void:
 	var order: Array[String] = ["cockpit", "crt", "sonar", "overhead"]
 	var idx: int = order.find(_focus_mode)
 	_focus_mode = order[(idx + 1) % order.size()]
+	_mouse_turn = 0.0
 	_head_yaw = 0.0
 	_head_pitch = V2_PITCH if use_cockpit_v2 else -0.06
 	_show_toast("VIEW: %s" % _focus_mode.to_upper())
@@ -407,12 +425,17 @@ func _unhandled_input(event: InputEvent) -> void:
 				var window := get_window()
 				if not window.is_embedded():
 					window.mode = Window.MODE_MAXIMIZED if window.mode == Window.MODE_FULLSCREEN else Window.MODE_FULLSCREEN
+			KEY_F8:
+				_set_assisted_piloting(not assisted_piloting)
 			KEY_TAB:
 				_crosshair_mode = not _crosshair_mode
 				Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED if _crosshair_mode else Input.MOUSE_MODE_VISIBLE)
 				if _crosshair_dot != null:
 					_crosshair_dot.visible = _crosshair_mode
-				_show_toast("CROSSHAIR LOOK MODE" if _crosshair_mode else "FREE CURSOR MODE (RMB TO LOOK)")
+				_mouse_turn = 0.0
+				_head_yaw = 0.0
+				_head_pitch = V2_PITCH if use_cockpit_v2 else -0.06
+				_show_toast(("MOUSE STEERING" if assisted_piloting else "CROSSHAIR LOOK MODE") if _crosshair_mode else "FREE CURSOR MODE (RMB LOOK / DRIVE)")
 			KEY_ESCAPE:
 				if _focus_mode != "cockpit":
 					_focus_mode = "cockpit"
@@ -483,11 +506,13 @@ func _unhandled_input(event: InputEvent) -> void:
 				_dragging_ctrl = null
 		elif mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
 			if _hovered != null:
+				_arm_lever_pulse()
 				var sfx_tag: String = _hovered.interact_scroll(1)
 				if not sfx_tag.is_empty():
 					_play_control_sfx(sfx_tag)
 		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
 			if _hovered != null:
+				_arm_lever_pulse()
 				var sfx_tag: String = _hovered.interact_scroll(-1)
 				if not sfx_tag.is_empty():
 					_play_control_sfx(sfx_tag)
@@ -500,6 +525,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			if _drag_accum > 24.0:
 				_drag_accum = 0.0
 				_play_control_sfx("knob")
+		elif assisted_piloting and _focus_mode == "cockpit" and ((_crosshair_mode and not _rmb_looking) or (_rmb_looking and not _crosshair_mode and (Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_S)))):
+			_mouse_turn = clampf(_mouse_turn - mm.relative.x * .0032, -.65, .65)
+			_aim_pitch = clampf(_aim_pitch - mm.relative.y * .0028, -MAX_ASSIST_PITCH, MAX_ASSIST_PITCH)
+			_head_yaw = 0.0
+			_head_pitch = V2_PITCH if use_cockpit_v2 else -0.06
 		elif _crosshair_mode or _rmb_looking:
 			if _focus_mode != "cockpit":
 				_focus_mode = "cockpit"
@@ -523,7 +553,119 @@ func _process(delta: float) -> void:
 			print("Cockpit frame ", _startup_frames, " | physics ", Engine.get_physics_frames(), " | drawn ", Engine.get_frames_drawn(), " | ", _status_label.text)
 
 
+func _reset_assist() -> void:
+	_aim_pitch = 0.0
+	_mouse_turn = 0.0
+	_vertical_command = 0.0
+	_direct_vertical = 0.0
+	_vertical_was_active = false
+	_lever_pulse = 0.0
+	_lever_pulse_id = ""
+	_stop_latch = false
+
+
+func _set_assisted_piloting(enabled: bool) -> void:
+	assisted_piloting = enabled
+	state.trigger_all_stop()
+	_reset_assist()
+	state.depth_hold = true
+	state.auto_level = true
+	_target_hold_y = global_position.y
+	_update_hint_text()
+	_show_toast("ASSISTED PILOTING — HOLD TO MOVE" if enabled else "MANUAL PILOTING — LATCHED THROTTLE / BALLAST")
+
+
+func _on_pilot_state_changed(key: String) -> void:
+	if key == "all_stop":
+		_reset_assist()
+		_stop_latch = true
+		_yaw_vel = 0.0
+		state.steer_yaw = 0.0
+		state.steer_strafe = 0.0
+		_dragging_ctrl = null
+		state.depth_hold = true
+		_target_hold_y = global_position.y
+	elif key == "ballast" and state.depth_hold:
+		_target_hold_y = global_position.y
+
+
+func _arm_lever_pulse() -> void:
+	if assisted_piloting and _hovered.kind == CockpitInteractable.ControlKind.LEVER:
+		_lever_pulse = .45
+		_lever_pulse_id = _hovered.control_id
+
+
 func _update_driving_inputs(delta: float) -> void:
+	if assisted_piloting:
+		_update_assisted_inputs(delta)
+	else:
+		_update_manual_inputs(delta)
+
+
+func _update_assisted_inputs(delta: float) -> void:
+	var forward := float(Input.is_key_pressed(KEY_W)) - float(Input.is_key_pressed(KEY_S))
+	var turn := float(Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT)) - float(Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT))
+	var vertical := float(Input.is_key_pressed(KEY_E)) - float(Input.is_key_pressed(KEY_Q))
+	var tilt := float(Input.is_key_pressed(KEY_UP)) - float(Input.is_key_pressed(KEY_DOWN))
+	_apply_assisted_inputs(delta, forward, turn, vertical, tilt)
+
+
+func _apply_assisted_inputs(delta: float, forward: float, turn: float, vertical: float, tilt: float) -> void:
+	# Levers remain usable as momentary commands while held, or briefly after a wheel step.
+	_lever_pulse = maxf(0, _lever_pulse - delta)
+	var lever_id := _dragging_ctrl.control_id if is_instance_valid(_dragging_ctrl) else (_lever_pulse_id if _lever_pulse > 0 else "")
+	if _stop_latch:
+		if is_zero_approx(forward) and is_zero_approx(vertical) and is_zero_approx(turn):
+			_stop_latch = false
+		forward = 0
+		vertical = 0
+		turn = 0
+		tilt = 0
+		_mouse_turn = 0.0
+		_aim_pitch = 0.0
+		lever_id = ""
+	if not is_zero_approx(forward):
+		state.brake_hold = false
+	var throttle := (forward if forward >= 0.0 else forward * .5)
+	if lever_id == "throttle_lever" and is_zero_approx(forward):
+		throttle = state.throttle_lever
+	var powered := state.is_propulsion_active()
+	state.throttle_lever = throttle if powered else 0.0
+	var advancing := absf(state.throttle_lever) > .01
+	if advancing:
+		_aim_pitch = clampf(_aim_pitch + tilt * 1.05 * delta, -MAX_ASSIST_PITCH, MAX_ASSIST_PITCH)
+	elif state.auto_level:
+		_aim_pitch = move_toward(_aim_pitch, 0.0, delta * 2.3)
+	# Move along the pitch direction, including in reverse. Direct ballast overrides tilt.
+	if lever_id == "ballast_lever" and is_zero_approx(vertical):
+		vertical = state.ballast_lever
+	_direct_vertical = vertical if powered else 0.0
+	if absf(vertical) > .01:
+		state.emergency_blow = false
+		_vertical_command = vertical
+		state.steer_pitch = vertical * .65
+	else:
+		_vertical_command = clampf(sin(_aim_pitch) * state.throttle_lever * max_forward_speed / max_vertical_speed, -1.0, 1.0) if advancing else 0.0
+		state.steer_pitch = _aim_pitch / MAX_ASSIST_PITCH if advancing or not state.auto_level else 0.0
+	if not powered and not state.emergency_blow:
+		_vertical_command = 0.0
+	# The depth-hold toggle stays meaningful. When on, releasing depth input captures
+	# the current depth; when off the vessel still brakes, without a depth lock.
+	if absf(_vertical_command) > .01 or state.emergency_blow:
+		_vertical_was_active = true
+		_target_hold_y = global_position.y
+	elif _vertical_was_active:
+		_target_hold_y = global_position.y
+		_vertical_was_active = false
+	state.ballast_lever = _vertical_command
+	var mouse_turn := clampf(_mouse_turn * 9.0, -1.0, 1.0)
+	_mouse_turn = move_toward(_mouse_turn, 0.0, absf(mouse_turn) * delta)
+	var yaw := clampf(turn + mouse_turn, -1.0, 1.0)
+	state.steer_strafe = -turn if state.strafe_enabled and powered else 0.0
+	state.steer_yaw = (mouse_turn if state.strafe_enabled else yaw) if powered else 0.0
+
+
+func _update_manual_inputs(delta: float) -> void:
 	# Surge / Throttle (W/S or Up/Down smoothly adjusts physical throttle lever)
 	var fwd_in: float = 0.0
 	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
@@ -588,7 +730,7 @@ func _update_underwater_physics(delta: float) -> void:
 	var target_yaw_vel: float = state.steer_yaw * max_yaw_rate * (0.55 if state.precision_mode else 1.0)
 	if not prop_ok:
 		target_yaw_vel *= 0.25
-	var yaw_damp: float = 4.5 if state.heading_hold else 1.8
+	var yaw_damp: float = (10.0 if state.heading_hold else 5.0) if assisted_piloting else (4.5 if state.heading_hold else 1.8)
 	_yaw_vel = lerpf(_yaw_vel, target_yaw_vel, clampf(delta * yaw_damp, 0.0, 1.0))
 	_heading_rad += _yaw_vel * delta
 
@@ -598,10 +740,12 @@ func _update_underwater_physics(delta: float) -> void:
 	var desired_horiz := Vector3.ZERO
 	if prop_ok and _launch_timer <= 0.25:
 		var surf_mult: float = 0.78 if _is_surfaced else 1.0
-		desired_horiz += fwd_dir * (state.throttle_lever * max_forward_speed * speed_mult * surf_mult)
+		desired_horiz += fwd_dir * (state.throttle_lever * max_forward_speed * speed_mult * surf_mult * (cos(_aim_pitch) if assisted_piloting and not _is_surfaced and absf(_direct_vertical) < .01 else 1.0))
 		desired_horiz += right_dir * (state.steer_strafe * max_forward_speed * 0.55 * speed_mult * surf_mult)
 
 	var drag: float = 3.2 if state.brake_hold else 1.65
+	if assisted_piloting:
+		drag = ASSIST_BRAKE if desired_horiz.length_squared() < .001 else 4.0
 	var horiz_t: float = clampf(delta * drag, 0.0, 1.0)
 
 	if _ocean != null:
@@ -618,10 +762,11 @@ func _update_underwater_physics(delta: float) -> void:
 			velocity.y = _heave_vel
 			_update_surface_wave_attitude(delta, 0.85)
 		elif _is_surfaced:
-			var diving_cmd: bool = Input.is_key_pressed(KEY_Q) or state.ballast_lever < -0.14
+			var diving_cmd: bool = (_vertical_command < -0.04) if assisted_piloting else (Input.is_key_pressed(KEY_Q) or state.ballast_lever < -0.14)
 			if diving_cmd:
 				_is_surfaced = false
-				state.depth_hold = false
+				if not assisted_piloting:
+					state.depth_hold = false
 				_heave_vel = minf(_heave_vel, -1.1)
 				velocity.y = minf(velocity.y, -0.9)
 				_play_splash(-9.5)
@@ -635,25 +780,31 @@ func _update_underwater_physics(delta: float) -> void:
 				_update_surface_wave_attitude(delta, 1.0)
 		else:
 			# Submerged 6-DOF piloting — smoothly level surface wave roll/pitch back to 0
-			_surf_pitch = lerpf(_surf_pitch, 0.0, clampf(delta * 3.5, 0.0, 1.0))
+			_surf_pitch = lerpf(_surf_pitch, _assisted_body_pitch() if assisted_piloting else 0.0, clampf(delta * 4.5, 0.0, 1.0))
 			_surf_roll = lerpf(_surf_roll, 0.0, clampf(delta * 3.5, 0.0, 1.0))
 
 			var desired_vy: float = 0.0
 			if state.emergency_blow:
 				desired_vy = max_vertical_speed * 2.1
+			elif assisted_piloting:
+				desired_vy = _assisted_vertical_speed(speed_mult)
 			elif state.depth_hold:
 				desired_vy = clampf((_target_hold_y - global_position.y) * 1.4, -max_vertical_speed, max_vertical_speed)
 			else:
 				desired_vy = state.ballast_lever * max_vertical_speed * (0.55 if state.precision_mode else 1.0)
 
 			var desired_vel := Vector3(desired_horiz.x, desired_vy, desired_horiz.z)
-			velocity = velocity.lerp(desired_vel, horiz_t)
+			if assisted_piloting:
+				_apply_assisted_velocity(desired_vel, delta)
+			else:
+				velocity = velocity.lerp(desired_vel, horiz_t)
 
 			# Seamless breach back onto the ocean surface when ascending
 			if global_position.y >= surface_float_y - 0.18 and (velocity.y > 0.05 or state.emergency_blow or state.ballast_lever > 0.08):
 				_is_surfaced = true
 				state.emergency_blow = false
-				state.depth_hold = false
+				state.depth_hold = assisted_piloting
+				_target_hold_y = global_position.y
 				state.ballast_lever = 0.0
 				_heave_vel = clampf(velocity.y * 0.55, 0.0, 2.2)
 				velocity.y = _heave_vel
@@ -682,18 +833,27 @@ func _update_underwater_physics(delta: float) -> void:
 		return
 
 	# Standalone underwater test mode (no live OceanSystem)
-	global_transform.basis = Basis(Vector3.UP, _heading_rad)
+	var solo_basis := Basis(Vector3.UP, _heading_rad)
+	if assisted_piloting:
+		_surf_pitch = lerpf(_surf_pitch, _assisted_body_pitch(), clampf(delta * 4.5, 0.0, 1.0))
+		solo_basis = solo_basis.rotated(solo_basis.x, _surf_pitch)
+	global_transform.basis = solo_basis
 
 	var desired_vy_solo: float = 0.0
 	if state.emergency_blow:
 		desired_vy_solo = max_vertical_speed * 2.1
+	elif assisted_piloting:
+		desired_vy_solo = _assisted_vertical_speed(speed_mult)
 	elif state.depth_hold:
 		desired_vy_solo = clampf((_target_hold_y - global_position.y) * 1.4, -max_vertical_speed, max_vertical_speed)
 	else:
 		desired_vy_solo = state.ballast_lever * max_vertical_speed * (0.55 if state.precision_mode else 1.0)
 
 	var desired_vel_solo := Vector3(desired_horiz.x, desired_vy_solo, desired_horiz.z)
-	velocity = velocity.lerp(desired_vel_solo, horiz_t)
+	if assisted_piloting:
+		_apply_assisted_velocity(desired_vel_solo, delta)
+	else:
+		velocity = velocity.lerp(desired_vel_solo, horiz_t)
 
 	# Never rise above the ocean surface
 	if global_position.y >= sea_surface_y - 2.2 and velocity.y > 0.0:
@@ -721,6 +881,33 @@ func _update_underwater_physics(delta: float) -> void:
 	state.speed_mps = Vector2(velocity.x, velocity.z).length()
 	state.vertical_speed_mps = velocity.y
 	state.heading_deg = fposmod(-rad_to_deg(_heading_rad), 360.0)
+
+
+func _assisted_body_pitch() -> float:
+	if absf(_direct_vertical) > .01:
+		return _direct_vertical * deg_to_rad(18.0)
+	if absf(state.throttle_lever) > .01:
+		return _aim_pitch
+	if absf(_vertical_command) > .01:
+		return _vertical_command * deg_to_rad(18.0)
+	return 0.0 if state.auto_level else _aim_pitch
+
+
+func _assisted_vertical_speed(speed_mult: float) -> float:
+	if absf(_vertical_command) > .01:
+		return _vertical_command * max_vertical_speed * minf(speed_mult, 1.0)
+	if state.depth_hold and state.is_propulsion_active():
+		return clampf((_target_hold_y - global_position.y) * 1.4, -max_vertical_speed, max_vertical_speed)
+	return 0.0
+
+
+func _apply_assisted_velocity(desired: Vector3, delta: float) -> void:
+	var target_h := Vector2(desired.x, desired.z)
+	var current_h := Vector2(velocity.x, velocity.z)
+	current_h = current_h.move_toward(target_h, delta * (max_forward_speed * 3.0 if target_h.length_squared() < .001 else max_forward_speed * 2.4))
+	velocity.x = current_h.x
+	velocity.z = current_h.y
+	velocity.y = move_toward(velocity.y, desired.y, max_vertical_speed * 5.0 * delta)
 
 
 func _update_surface_wave_attitude(delta: float, scale: float) -> void:
@@ -1027,7 +1214,8 @@ func _build_hud() -> void:
 	_hints_panel.add_child(hm)
 	var hlbl := Label.new()
 	hlbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hlbl.text = "W/S Throttle • A/D Turn • Q/E Dive/Rise • RMB Look • Tab Aim • V Focus • 1-4 Cams • P Ping • L Floods • N Cabin • F11 Fullscreen • H Hide"
+	_hints_label = hlbl
+	_update_hint_text()
 	hlbl.add_theme_font_size_override("font_size", 11)
 	hlbl.add_theme_color_override("font_color", Color(0.68, 0.80, 0.84))
 	hm.add_child(hlbl)
@@ -1036,6 +1224,12 @@ func _build_hud() -> void:
 	for child in root.find_children("*", "Control", true, false):
 		if child != _surf_btn:
 			child.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+
+func _update_hint_text() -> void:
+	if _hints_label == null:
+		return
+	_hints_label.text = ("W/S Move • A/D Turn • Q/E Dive/Rise • Tab Mouse Steer • RMB Look/Steer • V Focus • F8 Manual • H Hide" if assisted_piloting else "W/S Throttle • A/D Turn • Q/E Ballast • Tab Aim • RMB Look • V Focus • F8 Assist • H Hide")
 
 
 func _make_panel() -> PanelContainer:
