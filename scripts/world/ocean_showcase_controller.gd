@@ -16,8 +16,10 @@ var _sky_material: ShaderMaterial
 var _env: Environment
 var _seafloor: SeafloorChunkManager
 var _sun_shafts: UnderwaterSunShafts
+var _audio_mgr: AtmosphereAudioManager
 var _beacon_lights: Array[OmniLight3D] = []
 var _sub_active: bool = false
+var _last_submersion_t: float = 0.0
 
 # Cached surface atmosphere state for seamless surface <-> underwater transitions
 var _surface_fog_density: float = 0.00055
@@ -62,6 +64,10 @@ func _ready() -> void:
 	_sun_shafts.name = "UnderwaterSunShafts"
 	add_child(_sun_shafts)
 
+	_audio_mgr = AtmosphereAudioManager.new()
+	_audio_mgr.name = "AtmosphereAudioManager"
+	add_child(_audio_mgr)
+
 	# Wire cross-references cleanly
 	ship.set_ocean(ocean)
 	ocean.set_ship_target(ship)
@@ -87,11 +93,15 @@ func _ready() -> void:
 	_apply_lighting_preset("atlantic")
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if _sub_active:
 		_update_submarine_ocean_state()
 		_update_poi_beacons()
+		_update_atmosphere_audio(delta)
 		return
+
+	_last_submersion_t = 0.0
+	_update_atmosphere_audio(delta)
 
 	if _telemetry_label != null and ship != null:
 		var fps: int = int(Engine.get_frames_per_second())
@@ -113,6 +123,31 @@ func _process(_delta: float) -> void:
 				biome_here,
 			]
 		)
+
+
+func _update_atmosphere_audio(delta: float) -> void:
+	if _audio_mgr == null:
+		return
+	var ship_thr: float = ship.throttle if ship != null else 0.0
+	var ship_spd_r: float = clampf(absf(ship.get_forward_speed()) / maxf(ship.max_ahead_speed, 0.1), 0.0, 1.0) if ship != null else 0.0
+	var cam_dist: float = orbit_cam.global_position.distance_to(ship.global_position) if (orbit_cam != null and ship != null) else 44.0
+	var sub_ship_dist: float = submarine.global_position.distance_to(ship.global_position) if (submarine != null and ship != null) else 999.0
+	var depth_m: float = submarine.state.depth_m if submarine != null else 0.0
+	var sub_audio_lvl: float = submarine.state.audio_level if submarine != null else 0.75
+	var silent_run: bool = submarine.state.silent_running if submarine != null else false
+
+	_audio_mgr.update_ocean_world(
+		delta,
+		_sub_active,
+		ship_thr,
+		ship_spd_r,
+		cam_dist,
+		sub_ship_dist,
+		_last_submersion_t,
+		depth_m,
+		sub_audio_lvl,
+		silent_run
+	)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -225,6 +260,7 @@ func _update_submarine_ocean_state() -> void:
 	var wave_y: float = ocean.get_wave_height(eye_pos)
 	var eye_submersion: float = wave_y - eye_pos.y
 	var sub_t: float = clampf((eye_submersion + 0.08) / 0.55, 0.0, 1.0)
+	_last_submersion_t = sub_t
 
 	# Keep the first-person cabin dry while riding/crossing waves, then restore full unbroken
 	# Snell's Window ceiling once submerged well below the troughs.

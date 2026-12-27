@@ -13,6 +13,7 @@ extends Node3D
 
 var _env: Environment
 var _sun_shafts: UnderwaterSunShafts
+var _audio_mgr: AtmosphereAudioManager
 var _beacon_lights: Array[OmniLight3D] = []
 var _noise_smooth := FastNoiseLite.new()
 var _noise_warp := FastNoiseLite.new()
@@ -39,11 +40,15 @@ func _ready() -> void:
 	_sun_shafts.name = "UnderwaterSunShafts"
 	add_child(_sun_shafts)
 
+	_audio_mgr = AtmosphereAudioManager.new()
+	_audio_mgr.name = "AtmosphereAudioManager"
+	add_child(_audio_mgr)
+
 	# Position submarine facing the looming sunken wreck silhouette through the underwater haze
 	submarine.global_position = Vector3(0.0, -34.0, 0.0)
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if submarine == null or _env == null:
 		return
 
@@ -78,6 +83,9 @@ func _process(_delta: float) -> void:
 			0.15,
 			1.0
 		)
+
+	if _audio_mgr != null:
+		_audio_mgr.update_underwater_only(delta, depth, submarine.state.audio_level, submarine.state.silent_running)
 
 	# Slow eerie pulse on submerged emergency beacons
 	var t_sec: float = Time.get_ticks_msec() * 0.001
