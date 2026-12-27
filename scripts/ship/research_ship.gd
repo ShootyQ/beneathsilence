@@ -38,6 +38,7 @@ extends Node3D
 @export var rudder_response: float = 2.2
 @export var world_soft_radius: float = 1400.0
 
+var controls_enabled: bool = true
 var throttle: float = 0.0
 var rudder: float = 0.0
 var forward_speed: float = 0.0
@@ -84,6 +85,10 @@ func set_ocean(ocean_node: OceanSystem) -> void:
 	_ocean = ocean_node
 
 
+func set_controls_enabled(enabled: bool) -> void:
+	controls_enabled = enabled
+
+
 func get_forward_speed() -> float:
 	return forward_speed
 
@@ -116,6 +121,11 @@ func _physics_process(delta: float) -> void:
 
 
 func _handle_controls(delta: float) -> void:
+	if not controls_enabled:
+		throttle = lerpf(throttle, 0.0, clampf(delta * 2.5, 0.0, 1.0))
+		rudder = lerpf(rudder, 0.0, clampf(delta * 3.0, 0.0, 1.0))
+		return
+
 	var throttle_input: float = 0.0
 	if Input.is_action_pressed("ship_forward"):
 		throttle_input += 1.0

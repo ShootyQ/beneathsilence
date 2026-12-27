@@ -22,6 +22,7 @@ var _reticle_v: ColorRect
 var _inspecting := false
 var _pending_number := 0
 var _rec_blink: float = 0.0
+var _active: bool = true
 
 
 func setup(sub_state: SubmarineState, mat: ShaderMaterial, mount_parent: Node3D, exclude_layers: int = 0) -> void:
@@ -53,7 +54,7 @@ func setup(sub_state: SubmarineState, mat: ShaderMaterial, mount_parent: Node3D,
 		cam.cull_mask &= ~exclude_layers
 		cam.fov = fovs[i]
 		cam.near = 0.15
-		cam.far = 360.0
+		cam.far = 1200.0
 		cam.current = (i == state.active_camera)
 		_viewport.add_child(cam)
 		cam.global_transform = _mounts[i].global_transform
@@ -116,6 +117,17 @@ func _layout_overlay() -> void:
 		line.position = (size - line.size) * .5
 
 
+func set_active(enabled: bool) -> void:
+	_active = enabled
+	set_process(enabled)
+	if _viewport == null:
+		return
+	if enabled:
+		_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+	else:
+		_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+
+
 func set_inspecting(enabled: bool) -> void:
 	if enabled == _inspecting:
 		return
@@ -128,7 +140,8 @@ func _sync_resolution() -> void:
 	if size != _viewport.size:
 		_viewport.size = size
 		_layout_overlay()
-		_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+		if _active:
+			_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
 func _on_state_changed(key: String) -> void:
@@ -140,12 +153,12 @@ func _apply_active_camera() -> void:
 	var idx: int = clampi(state.active_camera, 0, _cameras.size() - 1)
 	for i in range(_cameras.size()):
 		_cameras[i].current = (i == idx)
-	if _viewport != null:
+	if _viewport != null and _active:
 		_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
 func _process(delta: float) -> void:
-	if state == null or _viewport == null:
+	if not _active or state == null or _viewport == null:
 		return
 
 	# Keep SubViewport cameras locked onto the submarine's exterior mount transforms

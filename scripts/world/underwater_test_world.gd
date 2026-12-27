@@ -5,14 +5,13 @@ extends Node3D
 ##   - Hybrid smooth / domain-warped / ridged-jagged procedural seafloor with collision (for sub & sonar)
 ##   - Plunging abyssal trench (> 320 m depth) to test crush-depth gauge & warning alarms
 ##   - 4 sonar-detectable landmarks: Sunken Outpost Wreck, Ancient Monoliths, Hydrothermal Vents, Lost Probe
-##   - Depth-graded exponential underwater fog & drifting marine snow particles
+##   - Depth-graded exponential underwater fog
 
 @onready var world_env: WorldEnvironment = $WorldEnvironment
 @onready var sun_light: DirectionalLight3D = $SurfaceLight
 @onready var submarine: SubmarineController = $Submarine
 
 var _env: Environment
-var _marine_snow: GPUParticles3D
 var _beacon_lights: Array[OmniLight3D] = []
 var _noise_smooth := FastNoiseLite.new()
 var _noise_warp := FastNoiseLite.new()
@@ -34,7 +33,6 @@ func _ready() -> void:
 	_build_hydrothermal_vents()
 	_build_lost_research_probe()
 	_build_surface_ceiling()
-	_attach_marine_snow()
 
 	# Position submarine facing the looming sunken wreck silhouette through the underwater haze
 	submarine.global_position = Vector3(0.0, -34.0, 0.0)
@@ -352,40 +350,6 @@ func _build_surface_ceiling() -> void:
 	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
-
-
-func _attach_marine_snow() -> void:
-	_marine_snow = GPUParticles3D.new()
-	_marine_snow.name = "MarineSnow"
-	_marine_snow.amount = 180
-	_marine_snow.lifetime = 5.0
-	_marine_snow.preprocess = 4.0
-	_marine_snow.local_coords = false
-	_marine_snow.visibility_aabb = AABB(Vector3(-25, -18, -28), Vector3(50, 36, 56))
-	_marine_snow.position = Vector3(0.0, 0.0, -7.5)
-
-	var proc := ParticleProcessMaterial.new()
-	proc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
-	proc.emission_box_extents = Vector3(14.0, 9.0, 14.0)
-	proc.gravity = Vector3(0.0, -0.06, 0.0)
-	proc.initial_velocity_min = 0.05
-	proc.initial_velocity_max = 0.22
-	proc.scale_min = 0.03
-	proc.scale_max = 0.09
-	proc.color = Color(0.72, 0.86, 0.90, 0.52)
-	_marine_snow.process_material = proc
-
-	var quad := QuadMesh.new()
-	quad.size = Vector2(0.12, 0.12)
-	var mat := StandardMaterial3D.new()
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	mat.albedo_color = Color(0.75, 0.88, 0.92, 0.55)
-	quad.material = mat
-	_marine_snow.draw_pass_1 = quad
-
-	submarine.add_child(_marine_snow)
 
 
 func _add_solid_box(parent: Node3D, pos: Vector3, size: Vector3, mat: Material) -> MeshInstance3D:

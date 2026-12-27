@@ -47,6 +47,7 @@ var ocean_time: float = 0.0
 var _mesh_instance: MeshInstance3D
 var _material: ShaderMaterial
 var _ship_node: Node3D
+var _mesh_focus_target: Node3D
 var _wake_entries: Array[Dictionary] = []
 var _last_wake_pos: Vector2 = Vector2.ZERO
 var _wake_timer: float = 0.0
@@ -73,8 +74,11 @@ func _process(delta: float) -> void:
 	if _ship_node == null and not ship_target_path.is_empty():
 		_ship_node = get_node_or_null(ship_target_path) as Node3D
 
+	var snap_target: Node3D = _mesh_focus_target if _mesh_focus_target != null else _ship_node
+	if snap_target != null:
+		_snap_mesh_to_target(snap_target.global_position)
+
 	if _ship_node != null:
-		_snap_mesh_to_target(_ship_node.global_position)
 		_update_ship_wake(delta)
 
 
@@ -82,6 +86,18 @@ func set_ship_target(ship: Node3D) -> void:
 	_ship_node = ship
 	_wake_entries.clear()
 	_has_last_wake = false
+
+
+func set_mesh_focus_target(target: Node3D) -> void:
+	_mesh_focus_target = target
+
+
+func set_submarine_cutout(world_pos: Vector3, radius: float, cam_underwater: float) -> void:
+	if _material == null:
+		return
+	_material.set_shader_parameter("sub_cabin_pos", world_pos)
+	_material.set_shader_parameter("sub_cabin_radius", radius)
+	_material.set_shader_parameter("cam_underwater", cam_underwater)
 
 
 func set_sun_state(sun_dir: Vector3, sun_col: Color, energy: float) -> void:

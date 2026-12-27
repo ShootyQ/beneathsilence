@@ -30,6 +30,7 @@ var _follow_anchor: Vector3 = Vector3.ZERO
 var _dragging: bool = false
 var _preset_idx: int = 0
 var _initialized: bool = false
+var controls_enabled: bool = true
 
 # Curated camera presets relative to ship heading: [name, yaw_deg, pitch_deg, distance_m, height_offset]
 const PRESETS: Array = [
@@ -46,10 +47,20 @@ func _ready() -> void:
 	if not ocean_path.is_empty():
 		_ocean = get_node_or_null(ocean_path) as OceanSystem
 
+	cull_mask &= ~CockpitBuilder.Lighting.INTERIOR
 	fov = 56.0
 	near = 0.35
 	far = 5500.0
 	_apply_preset(0, true)
+
+
+func set_active(active: bool) -> void:
+	controls_enabled = active
+	current = active
+	set_process(active)
+	set_process_unhandled_input(active)
+	if not active:
+		_dragging = false
 
 
 func set_target_and_ocean(target_node: Node3D, ocean_node: OceanSystem) -> void:
@@ -83,6 +94,8 @@ func _apply_preset(idx: int, instant: bool) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if not controls_enabled:
+		return
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_LEFT or mb.button_index == MOUSE_BUTTON_RIGHT:
@@ -106,7 +119,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _process(delta: float) -> void:
-	if _target == null:
+	if not controls_enabled or _target == null:
 		return
 
 	var height_off: float = float(PRESETS[_preset_idx][4])

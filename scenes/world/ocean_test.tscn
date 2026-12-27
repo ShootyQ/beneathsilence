@@ -1,9 +1,10 @@
-[gd_scene load_steps=5 format=3]
+[gd_scene load_steps=6 format=3]
 
 [ext_resource type="Script" path="res://scripts/world/ocean_showcase_controller.gd" id="1_controller"]
 [ext_resource type="Script" path="res://scripts/ocean/ocean_system.gd" id="2_ocean_system"]
 [ext_resource type="PackedScene" path="res://scenes/ship/research_ship.tscn" id="3_research_ship"]
 [ext_resource type="Script" path="res://scripts/ship/orbit_camera.gd" id="4_orbit_camera"]
+[ext_resource type="PackedScene" path="res://scenes/submarine/submarine.tscn" id="5_submarine"]
 
 [node name="OceanTest" type="Node3D"]
 script = ExtResource("1_controller")
@@ -21,6 +22,9 @@ ship_target_path = NodePath("../ResearchShip")
 
 [node name="ResearchShip" parent="." instance=ExtResource("3_research_ship")]
 ocean_path = NodePath("../OceanSystem")
+
+[node name="Submarine" parent="." instance=ExtResource("5_submarine")]
+start_active = false
 
 [node name="OrbitCamera" type="Camera3D" parent="."]
 transform = Transform3D(0.848048, -0.128171, 0.514184, 0, 0.970296, 0.241922, -0.529919, -0.205161, 0.822857, 22, 14, 36)

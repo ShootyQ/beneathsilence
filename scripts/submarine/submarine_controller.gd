@@ -7,18 +7,24 @@ extends CharacterBody3D
 ##   - Smooth pilot head-look (Right-Click drag OR Tab Crosshair mode) + Focus Zoom views (V / click screen)
 ##   - Integrated CRT multi-camera rig, 3D active/passive sonar, and procedural cockpit audio
 
+signal recover_requested()
+
 @export var use_cockpit_v2 := true
 const V2_EYE := Vector3(0.0, 0.01, 0.48)
 const V2_FOV := 56.0
 const V2_PITCH := -0.042
+const LAUNCH_DURATION: float = 1.35
 
+@export var start_active: bool = true
 @export var sea_surface_y: float = 0.0
+@export var surface_freeboard_m: float = 0.92
 @export var max_forward_speed: float = 9.0
 @export var max_vertical_speed: float = 4.2
 @export var max_yaw_rate: float = 0.95
 
 var state := SubmarineState.new()
 
+var _ocean: OceanSystem
 var _cockpit: CockpitBuilder
 var _crt_rig: CrtCameraRig
 var _monitor: MeshInstance3D
@@ -32,6 +38,7 @@ var _sfx_knob: AudioStreamPlayer
 var _sfx_ping: AudioStreamPlayer
 var _sfx_snap: AudioStreamPlayer
 var _sfx_alarm: AudioStreamPlayer
+var _sfx_splash: AudioStreamPlayer
 var _ambience: AudioStreamPlayer
 
 # Head-look & focus camera state
@@ -47,7 +54,14 @@ var _hovered: CockpitInteractable
 var _dragging_ctrl: CockpitInteractable
 var _drag_accum: float = 0.0
 
-# Physics & telemetry
+# Physics, surface wave-riding & telemetry
+var _active_control: bool = true
+var _is_surfaced: bool = false
+var _launch_timer: float = 0.0
+var _heading_rad: float = 0.0
+var _surf_pitch: float = 0.0
+var _surf_roll: float = 0.0
+var _heave_vel: float = 0.0
 var _yaw_vel: float = 0.0
 var _target_hold_y: float = -28.0
 var _alarm_timer: float = 0.0
@@ -62,6 +76,7 @@ var _tooltip_label: Label
 var _toast_panel: PanelContainer
 var _toast_label: Label
 var _status_label: Label
+var _surf_btn: Button
 var _hud_hints_visible: bool = true
 var _hints_panel: PanelContainer
 
@@ -123,13 +138,126 @@ func _ready() -> void:
 	state.photo_snap_requested.connect(_on_photo_snap)
 	state.status_toast.connect(_show_toast)
 
+	_heading_rad = rotation.y
 	_target_hold_y = global_position.y
-	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 	print_verbose("Cockpit: %d interaction targets" % _targets.size())
 	if OS.is_debug_build():
 		print("Cockpit ready | ", Engine.get_version_info().string, " | ", RenderingServer.get_current_rendering_method(), " | ", get_window().size)
 	_status_label.text = "Starting instruments…"
-	_show_toast("W to move  •  Right-drag to look  •  Click a switch")
+
+	if start_active:
+		Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+		if _ambience != null:
+			_ambience.play()
+		_show_toast("W to move  •  Right-drag to look  •  Click a switch")
+	else:
+		set_active_control(false)
+
+
+func set_ocean(ocean_sys: OceanSystem) -> void:
+	_ocean = ocean_sys
+	if _pilot_cam != null and _ocean != null:
+		_pilot_cam.far = 2600.0
+	if _surf_btn != null and _ocean != null:
+		_surf_btn.text = "Recover to Ship [F9]"
+
+
+func set_active_control(active: bool) -> void:
+	_active_control = active
+	visible = active
+	set_process(active)
+	set_physics_process(active)
+	set_process_unhandled_input(active)
+	if _cockpit != null:
+		_cockpit.set_process(active)
+	if _pilot_cam != null:
+		_pilot_cam.current = active
+	if _hud_layer != null:
+		_hud_layer.visible = active
+	if _crt_rig != null:
+		_crt_rig.set_active(active)
+	if _sonar != null:
+		_sonar.set_physics_process(active)
+	if _ambience != null:
+		if active:
+			if not _ambience.playing:
+				_ambience.play()
+		else:
+			_ambience.stop()
+	if not active:
+		_dragging_ctrl = null
+		_rmb_looking = false
+		_crosshair_mode = false
+		_set_hovered(null)
+		if _crosshair_dot != null:
+			_crosshair_dot.visible = false
+		Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+
+
+func launch_from_ship(ship: Node3D) -> void:
+	# Deploy just aft of R/V Savvy's stern A-frame crane facing out across the waves
+	var aft_dir := Vector3(ship.global_transform.basis.z.x, 0.0, ship.global_transform.basis.z.z)
+	if aft_dir.length_squared() < 0.0001:
+		aft_dir = Vector3(0.0, 0.0, 1.0)
+	else:
+		aft_dir = aft_dir.normalized()
+	var stbd_dir := Vector3(aft_dir.z, 0.0, -aft_dir.x)
+
+	var spawn_xz: Vector3 = ship.global_position + aft_dir * 26.0 + stbd_dir * 4.5
+	var wave_y: float = _ocean.get_wave_height(spawn_xz) if _ocean != null else sea_surface_y
+
+	# Face away from the stern with a slight angle so waves roll past the bow and the ship stays framed off the quarter
+	_heading_rad = atan2(-aft_dir.x, -aft_dir.z) - deg_to_rad(22.0)
+	_surf_pitch = 0.0
+	_surf_roll = 0.0
+	_heave_vel = -1.8
+	_yaw_vel = 0.0
+	velocity = Vector3.ZERO
+
+	global_position = Vector3(spawn_xz.x, wave_y + surface_freeboard_m + 2.3, spawn_xz.z)
+	global_transform.basis = Basis(Vector3.UP, _heading_rad)
+
+	state.throttle_lever = 0.0
+	state.ballast_lever = 0.0
+	state.steer_yaw = 0.0
+	state.steer_strafe = 0.0
+	state.steer_pitch = 0.0
+	state.depth_hold = false
+	state.emergency_blow = false
+	state.brake_hold = false
+	state.depth_m = 0.0
+
+	_is_surfaced = true
+	_launch_timer = LAUNCH_DURATION
+	_focus_mode = "cockpit"
+	_head_yaw = 0.0
+	_head_pitch = V2_PITCH if use_cockpit_v2 else -0.06
+	if _pilot_cam != null:
+		_pilot_cam.position = V2_EYE if use_cockpit_v2 else Vector3(0.0, 0.02, 0.06)
+		_pilot_cam.rotation = Vector3(_head_pitch, 0.0, 0.0)
+		_pilot_cam.fov = V2_FOV if use_cockpit_v2 else 68.0
+
+	set_active_control(true)
+	_play_splash(-4.0)
+	_show_toast("DEPLOYED FROM R/V SAVVY — FLOATING ON SURFACE  •  HOLD Q TO DIVE")
+
+
+func get_pilot_eye_world_position() -> Vector3:
+	if _pilot_cam != null:
+		return _pilot_cam.global_position
+	return global_position
+
+
+func is_surfaced() -> bool:
+	return _is_surfaced
+
+
+func _request_recover() -> void:
+	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+	if recover_requested.get_connections().size() > 0:
+		recover_requested.emit()
+	else:
+		get_tree().change_scene_to_file("res://scenes/world/ocean_test.tscn")
 
 
 func _setup_audio() -> void:
@@ -139,6 +267,7 @@ func _setup_audio() -> void:
 	_sfx_ping = _make_sfx("res://assets/audio/cockpit/sonar_ping.wav", -5.0)
 	_sfx_snap = _make_sfx("res://assets/audio/cockpit/camera_snap.wav", -5.0)
 	_sfx_alarm = _make_sfx("res://assets/audio/cockpit/alarm_beep.wav", -9.0)
+	_sfx_splash = _make_sfx("res://assets/audio/cockpit/water_splash.wav", -5.0)
 
 	_ambience = AudioStreamPlayer.new()
 	var amb_stream := load("res://assets/audio/cockpit/sub_ambience.wav") as AudioStreamWAV
@@ -149,7 +278,12 @@ func _setup_audio() -> void:
 		_ambience.stream = amb_stream
 	_ambience.volume_db = -14.0
 	add_child(_ambience)
-	_ambience.play()
+
+
+func _play_splash(base_db: float = -5.0) -> void:
+	if _sfx_splash != null and _sfx_splash.stream != null:
+		_sfx_splash.volume_db = base_db + linear_to_db(maxf(state.audio_level, 0.05))
+		_sfx_splash.play()
 
 
 func _make_sfx(path: String, vol_db: float) -> AudioStreamPlayer:
@@ -267,8 +401,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				if _hints_panel != null:
 					_hints_panel.visible = _hud_hints_visible
 			KEY_F9:
-				Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
-				get_tree().change_scene_to_file("res://scenes/world/ocean_test.tscn")
+				get_viewport().set_input_as_handled()
+				_request_recover()
 
 	elif event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
@@ -366,11 +500,16 @@ func _update_driving_inputs(delta: float) -> void:
 		state.depth_hold = false
 		state.emergency_blow = false
 		_target_hold_y = global_position.y
+	elif _is_surfaced:
+		state.ballast_lever = lerpf(state.ballast_lever, 0.0, clampf(delta * 4.0, 0.0, 1.0))
 	elif state.depth_hold:
 		state.ballast_lever = lerpf(state.ballast_lever, 0.0, clampf(delta * 5.0, 0.0, 1.0))
 	else:
 		# Allow manual ballast lever setting to remain if dragged, or gently settle when keyboard released
 		pass
+
+	if _is_surfaced and state.ballast_lever > 0.0:
+		state.ballast_lever = 0.0
 
 	state.steer_pitch = lerpf(state.steer_pitch, state.ballast_lever * 0.75, clampf(delta * 5.0, 0.0, 1.0))
 
@@ -385,34 +524,116 @@ func _update_underwater_physics(delta: float) -> void:
 	if state.overdrive_enabled or Input.is_key_pressed(KEY_SHIFT):
 		speed_mult *= 1.55
 
-	# Yaw rotation
+	# Heading yaw integration
 	var target_yaw_vel: float = state.steer_yaw * max_yaw_rate * (0.55 if state.precision_mode else 1.0)
 	if not prop_ok:
 		target_yaw_vel *= 0.25
 	var yaw_damp: float = 4.5 if state.heading_hold else 1.8
 	_yaw_vel = lerpf(_yaw_vel, target_yaw_vel, clampf(delta * yaw_damp, 0.0, 1.0))
-	rotate_y(_yaw_vel * delta)
+	_heading_rad += _yaw_vel * delta
 
-	# Forward & lateral thrust
-	var fwd_dir: Vector3 = -global_transform.basis.z
-	var right_dir: Vector3 = global_transform.basis.x
+	# Horizontal thrust in world-horizon plane so surface waves don't tilt forward velocity into sky/seabed
+	var fwd_dir := Vector3(-sin(_heading_rad), 0.0, -cos(_heading_rad))
+	var right_dir := Vector3(cos(_heading_rad), 0.0, -sin(_heading_rad))
 	var desired_horiz := Vector3.ZERO
-	if prop_ok:
-		desired_horiz += fwd_dir * (state.throttle_lever * max_forward_speed * speed_mult)
-		desired_horiz += right_dir * (state.steer_strafe * max_forward_speed * 0.55 * speed_mult)
+	if prop_ok and _launch_timer <= 0.25:
+		var surf_mult: float = 0.78 if _is_surfaced else 1.0
+		desired_horiz += fwd_dir * (state.throttle_lever * max_forward_speed * speed_mult * surf_mult)
+		desired_horiz += right_dir * (state.steer_strafe * max_forward_speed * 0.55 * speed_mult * surf_mult)
 
-	# Vertical buoyancy / ballast
-	var desired_vy: float = 0.0
-	if state.emergency_blow:
-		desired_vy = max_vertical_speed * 2.1
-	elif state.depth_hold:
-		desired_vy = clampf((_target_hold_y - global_position.y) * 1.4, -max_vertical_speed, max_vertical_speed)
-	else:
-		desired_vy = state.ballast_lever * max_vertical_speed * (0.55 if state.precision_mode else 1.0)
-
-	var desired_vel := Vector3(desired_horiz.x, desired_vy, desired_horiz.z)
 	var drag: float = 3.2 if state.brake_hold else 1.65
-	velocity = velocity.lerp(desired_vel, clampf(delta * drag, 0.0, 1.0))
+	var horiz_t: float = clampf(delta * drag, 0.0, 1.0)
+
+	if _ocean != null:
+		var local_wave_y: float = _ocean.get_wave_height(global_position)
+		var surface_float_y: float = local_wave_y + surface_freeboard_m
+		var dt: float = minf(delta, 0.05)
+
+		if _launch_timer > 0.0:
+			_launch_timer = maxf(0.0, _launch_timer - delta)
+			var heave_acc: float = (surface_float_y - global_position.y) * 9.5 - _heave_vel * 3.8
+			_heave_vel += heave_acc * dt
+			velocity.x = lerpf(velocity.x, desired_horiz.x, horiz_t)
+			velocity.z = lerpf(velocity.z, desired_horiz.z, horiz_t)
+			velocity.y = _heave_vel
+			_update_surface_wave_attitude(delta, 0.85)
+		elif _is_surfaced:
+			var diving_cmd: bool = Input.is_key_pressed(KEY_Q) or state.ballast_lever < -0.14
+			if diving_cmd:
+				_is_surfaced = false
+				state.depth_hold = false
+				_heave_vel = minf(_heave_vel, -1.1)
+				velocity.y = minf(velocity.y, -0.9)
+				_play_splash(-9.5)
+				_show_toast("FLOODING BALLAST — DIVING BELOW SURFACE")
+			else:
+				var heave_acc: float = (surface_float_y - global_position.y) * 10.5 - _heave_vel * 4.4
+				_heave_vel += heave_acc * dt
+				velocity.x = lerpf(velocity.x, desired_horiz.x, horiz_t)
+				velocity.z = lerpf(velocity.z, desired_horiz.z, horiz_t)
+				velocity.y = _heave_vel
+				_update_surface_wave_attitude(delta, 1.0)
+		else:
+			# Submerged 6-DOF piloting — smoothly level surface wave roll/pitch back to 0
+			_surf_pitch = lerpf(_surf_pitch, 0.0, clampf(delta * 3.5, 0.0, 1.0))
+			_surf_roll = lerpf(_surf_roll, 0.0, clampf(delta * 3.5, 0.0, 1.0))
+
+			var desired_vy: float = 0.0
+			if state.emergency_blow:
+				desired_vy = max_vertical_speed * 2.1
+			elif state.depth_hold:
+				desired_vy = clampf((_target_hold_y - global_position.y) * 1.4, -max_vertical_speed, max_vertical_speed)
+			else:
+				desired_vy = state.ballast_lever * max_vertical_speed * (0.55 if state.precision_mode else 1.0)
+
+			var desired_vel := Vector3(desired_horiz.x, desired_vy, desired_horiz.z)
+			velocity = velocity.lerp(desired_vel, horiz_t)
+
+			# Seamless breach back onto the ocean surface when ascending
+			if global_position.y >= surface_float_y - 0.18 and (velocity.y > 0.05 or state.emergency_blow or state.ballast_lever > 0.08):
+				_is_surfaced = true
+				state.emergency_blow = false
+				state.depth_hold = false
+				state.ballast_lever = 0.0
+				_heave_vel = clampf(velocity.y * 0.55, 0.0, 2.2)
+				velocity.y = _heave_vel
+				_play_splash(-5.0)
+				_show_toast("SURFACED — FLOATING ON WAVES  •  HOLD Q TO DIVE")
+
+		var final_basis := Basis(Vector3.UP, _heading_rad)
+		final_basis = final_basis.rotated(final_basis.x, _surf_pitch)
+		final_basis = final_basis.rotated(final_basis.z, _surf_roll)
+		global_transform.basis = final_basis.orthonormalized()
+
+		var prev_speed: float = velocity.length()
+		move_and_slide()
+
+		if get_slide_collision_count() > 0 and prev_speed > 2.8:
+			var dmg: float = clampf((prev_speed - 2.5) * 2.4, 1.0, 12.0)
+			state.hull_pct = maxf(0.0, state.hull_pct - dmg)
+			_show_toast("HULL IMPACT! INTEGRITY %d%%" % roundi(state.hull_pct))
+			if not _sfx_alarm.playing:
+				_sfx_alarm.play()
+
+		state.depth_m = 0.0 if _is_surfaced else maxf(0.0, local_wave_y - global_position.y)
+		state.speed_mps = Vector2(velocity.x, velocity.z).length()
+		state.vertical_speed_mps = velocity.y
+		state.heading_deg = fposmod(-rad_to_deg(_heading_rad), 360.0)
+		return
+
+	# Standalone underwater test mode (no live OceanSystem)
+	global_transform.basis = Basis(Vector3.UP, _heading_rad)
+
+	var desired_vy_solo: float = 0.0
+	if state.emergency_blow:
+		desired_vy_solo = max_vertical_speed * 2.1
+	elif state.depth_hold:
+		desired_vy_solo = clampf((_target_hold_y - global_position.y) * 1.4, -max_vertical_speed, max_vertical_speed)
+	else:
+		desired_vy_solo = state.ballast_lever * max_vertical_speed * (0.55 if state.precision_mode else 1.0)
+
+	var desired_vel_solo := Vector3(desired_horiz.x, desired_vy_solo, desired_horiz.z)
+	velocity = velocity.lerp(desired_vel_solo, horiz_t)
 
 	# Never rise above the ocean surface
 	if global_position.y >= sea_surface_y - 2.2 and velocity.y > 0.0:
@@ -424,12 +645,12 @@ func _update_underwater_physics(delta: float) -> void:
 			_target_hold_y = global_position.y
 			_show_toast("SURFACED — BALLAST TANKS VENTED")
 
-	var prev_speed: float = velocity.length()
+	var prev_speed_solo: float = velocity.length()
 	move_and_slide()
 
 	# Detect solid collisions against seafloor/cliffs/wrecks for realistic hull feedback
-	if get_slide_collision_count() > 0 and prev_speed > 2.8:
-		var dmg: float = clampf((prev_speed - 2.5) * 2.4, 1.0, 12.0)
+	if get_slide_collision_count() > 0 and prev_speed_solo > 2.8:
+		var dmg: float = clampf((prev_speed_solo - 2.5) * 2.4, 1.0, 12.0)
 		state.hull_pct = maxf(0.0, state.hull_pct - dmg)
 		_show_toast("HULL IMPACT! INTEGRITY %d%%" % roundi(state.hull_pct))
 		if not _sfx_alarm.playing:
@@ -439,7 +660,23 @@ func _update_underwater_physics(delta: float) -> void:
 	state.depth_m = maxf(0.0, sea_surface_y - global_position.y)
 	state.speed_mps = Vector2(velocity.x, velocity.z).length()
 	state.vertical_speed_mps = velocity.y
-	state.heading_deg = fposmod(-rad_to_deg(rotation.y), 360.0)
+	state.heading_deg = fposmod(-rad_to_deg(_heading_rad), 360.0)
+
+
+func _update_surface_wave_attitude(delta: float, scale: float) -> void:
+	if _ocean == null:
+		return
+	var yaw_basis := Basis(Vector3.UP, _heading_rad)
+	var c_xz := Vector3(global_position.x, 0.0, global_position.z)
+	var h_bow: float = _ocean.get_wave_height(c_xz + yaw_basis * Vector3(0.0, 0.0, -2.6))
+	var h_stern: float = _ocean.get_wave_height(c_xz + yaw_basis * Vector3(0.0, 0.0, 2.6))
+	var h_port: float = _ocean.get_wave_height(c_xz + yaw_basis * Vector3(-2.2, 0.0, 0.0))
+	var h_stbd: float = _ocean.get_wave_height(c_xz + yaw_basis * Vector3(2.2, 0.0, 0.0))
+	var target_pitch: float = clampf(atan2(h_bow - h_stern, 5.2) * 0.52 * scale, deg_to_rad(-10.0), deg_to_rad(10.0))
+	var target_roll: float = clampf(atan2(h_stbd - h_port, 4.4) * 0.48 * scale, deg_to_rad(-10.0), deg_to_rad(10.0))
+	var smooth_t: float = clampf(delta * 4.5, 0.0, 1.0)
+	_surf_pitch = lerpf(_surf_pitch, target_pitch, smooth_t)
+	_surf_roll = lerpf(_surf_roll, target_roll, smooth_t)
 
 
 func _update_systems_and_resources(delta: float) -> void:
@@ -583,10 +820,11 @@ func _update_audio_and_hud(delta: float) -> void:
 
 	if _status_label != null:
 		var fps: int = int(Engine.get_frames_per_second())
+		var dep_str: String = "SURFACE" if _is_surfaced else "DEP %.1fm" % state.depth_m
 		_status_label.text = (
-			"SUBMERSIBLE MK-II  |  %d FPS  |  DEP %.1fm  |  HDG %03d°  |  SPD %.1f m/s  |  %s" % [
+			"SUBMERSIBLE MK-II  |  %d FPS  |  %s  |  HDG %03d°  |  SPD %.1f m/s  |  %s" % [
 				fps,
-				state.depth_m,
+				dep_str,
 				int(round(state.heading_deg)) % 360,
 				state.speed_mps,
 				SubmarineState.CAMERA_NAMES[state.active_camera],
@@ -641,15 +879,12 @@ func _build_hud() -> void:
 	_status_label.add_theme_color_override("font_color", Color(0.76, 0.90, 0.92))
 	sm.add_child(_status_label)
 
-	var surf_btn := Button.new()
-	surf_btn.focus_mode = Control.FOCUS_NONE
-	surf_btn.text = "Surface Ship [F9]"
-	surf_btn.add_theme_font_size_override("font_size", 12)
-	surf_btn.pressed.connect(func():
-		Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
-		get_tree().change_scene_to_file("res://scenes/world/ocean_test.tscn")
-	)
-	top_bar.add_child(surf_btn)
+	_surf_btn = Button.new()
+	_surf_btn.focus_mode = Control.FOCUS_NONE
+	_surf_btn.text = "Recover to Ship [F9]" if _ocean != null else "Surface Ship [F9]"
+	_surf_btn.add_theme_font_size_override("font_size", 12)
+	_surf_btn.pressed.connect(_request_recover)
+	top_bar.add_child(_surf_btn)
 
 	# Center-bottom diegetic hover tooltip for cockpit controls
 	_tooltip_panel = _make_panel()
@@ -722,7 +957,7 @@ func _build_hud() -> void:
 
 	# Text and decorative margins must pass mouse events to the cockpit.
 	for child in root.find_children("*", "Control", true, false):
-		if child != surf_btn:
+		if child != _surf_btn:
 			child.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 

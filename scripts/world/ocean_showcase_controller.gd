@@ -8,12 +8,24 @@ extends Node3D
 @onready var sun_light: DirectionalLight3D = $SunLight
 @onready var ocean: OceanSystem = $OceanSystem
 @onready var ship: ResearchShip = $ResearchShip
+@onready var submarine: SubmarineController = $Submarine
 @onready var orbit_cam: OceanOrbitCamera = $OrbitCamera
 
 var _sky: Sky
 var _sky_material: ShaderMaterial
 var _env: Environment
 var _seabed: MeshInstance3D
+var _beacon_lights: Array[OmniLight3D] = []
+var _sub_active: bool = false
+
+# Cached surface atmosphere state for seamless surface <-> underwater transitions
+var _surface_fog_density: float = 0.00055
+var _surface_fog_color: Color = Color(0.54, 0.68, 0.80)
+var _surface_fog_aerial: float = 0.90
+var _surface_fog_sky_affect: float = 0.15
+var _surface_sun_color: Color = Color(1.0, 0.97, 0.92)
+var _surface_sun_energy: float = 1.9
+var _surface_shadow_enabled: bool = true
 
 # HUD nodes
 var _hud_layer: CanvasLayer
@@ -41,11 +53,18 @@ func _ready() -> void:
 	_setup_environment()
 	_setup_sun()
 	_setup_compact_seabed()
+	_setup_underwater_world()
 
 	# Wire cross-references cleanly
 	ship.set_ocean(ocean)
 	ocean.set_ship_target(ship)
+	ocean.set_mesh_focus_target(ship)
 	orbit_cam.set_target_and_ocean(ship, ocean)
+
+	if submarine != null:
+		submarine.set_ocean(ocean)
+		submarine.recover_requested.connect(_recover_submarine)
+		submarine.set_active_control(false)
 
 	_build_hud()
 
@@ -56,6 +75,11 @@ func _ready() -> void:
 
 
 func _process(_delta: float) -> void:
+	if _sub_active:
+		_update_submarine_ocean_state()
+		_update_poi_beacons()
+		return
+
 	if _telemetry_label != null and ship != null:
 		var fps: int = int(Engine.get_frames_per_second())
 		var kts: float = ship.get_speed_knots()
@@ -74,6 +98,23 @@ func _process(_delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _sub_active:
+		# While inside the submarine, allow F1-F4 sky/lighting changes; 1-4, H, and F9 belong to Cockpit 07
+		if event is InputEventKey:
+			var sub_ke := event as InputEventKey
+			if not sub_ke.pressed or sub_ke.echo:
+				return
+			match sub_ke.keycode:
+				KEY_F1:
+					_apply_lighting_preset("atlantic")
+				KEY_F2:
+					_apply_lighting_preset("golden")
+				KEY_F3:
+					_apply_lighting_preset("noon")
+				KEY_F4:
+					_apply_lighting_preset("night")
+		return
+
 	if event.is_action_pressed("toggle_hud"):
 		_hud_visible = not _hud_visible
 		if _hud_root != null:
@@ -100,7 +141,120 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_F4:
 				_apply_lighting_preset("night")
 			KEY_F9:
-				get_tree().change_scene_to_file("res://scenes/world/underwater_test.tscn")
+				get_viewport().set_input_as_handled()
+				_launch_submarine()
+
+
+func _launch_submarine() -> void:
+	if submarine == null or _sub_active:
+		return
+	_sub_active = true
+	ship.set_controls_enabled(false)
+	orbit_cam.set_active(false)
+	if _hud_layer != null:
+		_hud_layer.visible = false
+	ocean.set_mesh_focus_target(submarine)
+	submarine.launch_from_ship(ship)
+	_update_submarine_ocean_state()
+
+
+func _recover_submarine() -> void:
+	if submarine == null or not _sub_active:
+		return
+	_sub_active = false
+	submarine.set_active_control(false)
+	ocean.set_submarine_cutout(Vector3(0.0, -999.0, 0.0), 0.0, 0.0)
+	ocean.set_mesh_focus_target(ship)
+	_restore_surface_environment()
+	ship.set_controls_enabled(true)
+	orbit_cam.set_active(true)
+	if _hud_layer != null:
+		_hud_layer.visible = true
+
+
+func _restore_surface_environment() -> void:
+	if _env == null:
+		return
+	_env.background_mode = Environment.BG_SKY
+	_env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	_env.ambient_light_energy = 1.0
+	_env.tonemap_exposure = 1.0
+	_env.tonemap_white = 8.0
+	_env.fog_density = _surface_fog_density
+	_env.fog_light_color = _surface_fog_color
+	_env.fog_aerial_perspective = _surface_fog_aerial
+	_env.fog_sky_affect = _surface_fog_sky_affect
+	if sun_light != null:
+		sun_light.light_color = _surface_sun_color
+		sun_light.light_energy = _surface_sun_energy
+		sun_light.shadow_enabled = _surface_shadow_enabled
+
+
+func _update_submarine_ocean_state() -> void:
+	if submarine == null or ocean == null or _env == null:
+		return
+
+	var eye_pos: Vector3 = submarine.get_pilot_eye_world_position()
+	var wave_y: float = ocean.get_wave_height(eye_pos)
+	var eye_submersion: float = wave_y - eye_pos.y
+	var sub_t: float = clampf((eye_submersion + 0.08) / 0.55, 0.0, 1.0)
+
+	# Keep the first-person cabin dry while riding/crossing waves, then restore full unbroken
+	# Snell's Window ceiling once submerged well below the troughs.
+	var cabin_center: Vector3 = submarine.to_global(Vector3(0.0, 0.0, -0.15))
+	var cutout_radius: float = 0.0
+	if absf(eye_pos.y - wave_y) < 3.4 and eye_submersion < 1.85:
+		var fade_out: float = 1.0 - smoothstep(1.15, 1.85, eye_submersion)
+		cutout_radius = 1.38 * fade_out
+	ocean.set_submarine_cutout(cabin_center, cutout_radius, sub_t)
+
+	if sub_t <= 0.02:
+		_restore_surface_environment()
+		return
+
+	var depth: float = maxf(0.0, eye_submersion)
+	var twilight_t: float = clampf(depth / 120.0, 0.0, 1.0)
+	var abyss_t: float = clampf((depth - 90.0) / 170.0, 0.0, 1.0)
+
+	var shallow_col := Color(0.024, 0.095, 0.125)
+	var mid_col := Color(0.008, 0.032, 0.048)
+	var deep_col := Color(0.002, 0.007, 0.014)
+	var uw_col: Color = shallow_col.lerp(mid_col, twilight_t).lerp(deep_col, abyss_t)
+	var uw_fog_density: float = lerpf(0.017, 0.032, abyss_t)
+	var uw_ambient_energy: float = lerpf(0.55, 0.09, clampf(depth / 180.0, 0.0, 1.0))
+
+	if sub_t > 0.45:
+		_env.background_mode = Environment.BG_COLOR
+		_env.background_color = uw_col
+		_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+		_env.ambient_light_color = uw_col.lightened(0.14)
+		_env.ambient_light_energy = uw_ambient_energy
+	else:
+		_env.background_mode = Environment.BG_SKY
+		_env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+		_env.ambient_light_energy = lerpf(1.0, uw_ambient_energy, sub_t / 0.45)
+
+	_env.fog_density = lerpf(_surface_fog_density, uw_fog_density, sub_t)
+	_env.fog_light_color = _surface_fog_color.lerp(uw_col.lightened(0.06), sub_t)
+	_env.fog_aerial_perspective = lerpf(_surface_fog_aerial, 0.0, sub_t)
+	_env.fog_sky_affect = lerpf(_surface_fog_sky_affect, 1.0, sub_t)
+
+	if sun_light != null:
+		var uw_sun_col := Color(0.32, 0.62, 0.72)
+		var uw_sun_energy: float = lerpf(0.65, 0.02, clampf(depth / 140.0, 0.0, 1.0))
+		sun_light.light_color = _surface_sun_color.lerp(uw_sun_col, sub_t)
+		sun_light.light_energy = lerpf(_surface_sun_energy, uw_sun_energy, sub_t)
+		sun_light.shadow_enabled = _surface_shadow_enabled and (sub_t < 0.5)
+
+
+func _update_poi_beacons() -> void:
+	if _beacon_lights.is_empty():
+		return
+	var t_sec: float = Time.get_ticks_msec() * 0.001
+	for i in range(_beacon_lights.size()):
+		var b: OmniLight3D = _beacon_lights[i]
+		var pulse: float = 0.25 + 0.75 * pow(maxf(0.0, sin(t_sec * 2.2 + float(i) * 1.9)), 4.0)
+		b.light_energy = pulse * 3.8
 
 
 func _setup_environment() -> void:
@@ -145,6 +299,8 @@ func _setup_environment() -> void:
 
 func _setup_sun() -> void:
 	sun_light.shadow_enabled = true
+	# Exclude Cockpit 07 interior layer so its tuned cabin lighting stays atmospheric on the surface
+	sun_light.light_cull_mask &= ~CockpitBuilder.Lighting.INTERIOR
 	# 2 shadow cascades cover the ship cleanly at half the shadow render cost of 4 splits
 	sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	sun_light.directional_shadow_max_distance = 180.0
@@ -152,9 +308,15 @@ func _setup_sun() -> void:
 	sun_light.shadow_normal_bias = 1.2
 
 
+func _setup_underwater_world() -> void:
+	var builder := SeafloorWorldBuilder.new()
+	var res: Dictionary = builder.build_into(self, Vector3.ZERO)
+	_beacon_lights = res["beacons"]
+
+
 func _setup_compact_seabed() -> void:
-	# Compact seabed with deep shelf + a nearby shallow shoal so Beer-Lambert
-	# depth coloring visibly shifts from coastal teal to abyssal indigo as you sail.
+	# Outer bathymetric seabed skirt beyond the detailed 500x500 m dive seafloor so
+	# Beer-Lambert depth coloring stays continuous all the way to the horizon.
 	_seabed = MeshInstance3D.new()
 	_seabed.name = "CompactSeabed"
 
@@ -179,10 +341,11 @@ func _setup_compact_seabed() -> void:
 			var tx: float = float(ix) / float(grid_res)
 			var x: float = lerpf(-half_size, half_size, tx)
 
-			var h: float = -48.0 + noise.get_noise_2d(x, z) * 24.0
-			var shoal_dist: float = Vector2(x + 95.0, z + 130.0).length()
-			h += 34.0 * exp(-(shoal_dist * shoal_dist) / (115.0 * 115.0))
-			h = minf(h, -11.5)
+			var h: float = -56.0 + noise.get_noise_2d(x, z) * 20.0
+			# Push the outer skirt deep underneath the detailed dive seafloor & abyssal trench
+			var box_dist: float = maxf(absf(x), absf(z))
+			var inner_mask: float = 1.0 - smoothstep(235.0, 295.0, box_dist)
+			h = lerpf(h, -365.0, inner_mask)
 
 			verts[iz * (grid_res + 1) + ix] = Vector3(x, h, z)
 
@@ -224,6 +387,7 @@ func _apply_quality_preset(preset: String) -> void:
 			vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
 			_env.ssao_enabled = false
 			_env.glow_enabled = false
+			_surface_shadow_enabled = false
 			sun_light.shadow_enabled = false
 			_sky.radiance_size = Sky.RADIANCE_SIZE_128
 		"balanced":
@@ -232,6 +396,7 @@ func _apply_quality_preset(preset: String) -> void:
 			vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
 			_env.ssao_enabled = false
 			_env.glow_enabled = true
+			_surface_shadow_enabled = true
 			sun_light.shadow_enabled = true
 			sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 			_sky.radiance_size = Sky.RADIANCE_SIZE_128
@@ -241,6 +406,7 @@ func _apply_quality_preset(preset: String) -> void:
 			vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
 			_env.ssao_enabled = true
 			_env.glow_enabled = true
+			_surface_shadow_enabled = true
 			sun_light.shadow_enabled = true
 			sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 			_sky.radiance_size = Sky.RADIANCE_SIZE_256
@@ -341,19 +507,19 @@ func _sync_atmosphere_and_sun() -> void:
 	if is_night:
 		var moon_to := Vector3(-0.35, 0.32, -0.88).normalized()
 		sun_light.look_at_from_position(moon_to * 50.0, Vector3.ZERO, Vector3.UP)
-		sun_light.light_color = Color(0.58, 0.72, 0.96)
-		sun_light.light_energy = lerpf(0.28, 0.12, fog_t)
+		_surface_sun_color = Color(0.58, 0.72, 0.96)
+		_surface_sun_energy = lerpf(0.28, 0.12, fog_t)
 	else:
 		sun_light.look_at_from_position(to_sun * 50.0, Vector3.ZERO, Vector3.UP)
 		var noon_col := Color(1.0, 0.97, 0.92)
 		var warm_col := Color(1.0, 0.62, 0.34)
-		sun_light.light_color = noon_col.lerp(warm_col, sunset_t)
+		_surface_sun_color = noon_col.lerp(warm_col, sunset_t)
 		var base_energy: float = lerpf(0.95, 2.35, day_t)
 		# Dense marine fog diffuses and dims direct sunlight
 		base_energy *= lerpf(1.0, 0.32, pow(fog_t, 1.3))
 		if _current_sea_state == "gale":
 			base_energy *= 0.82
-		sun_light.light_energy = base_energy
+		_surface_sun_energy = base_energy
 
 	# Nonlinear curve: 0.0 = crystal clear, 0.88 = dense horror mist (~85 m vis), 1.0 = pea-soup wall (~40 m)
 	var fog_density: float = lerpf(0.00018, 0.036, pow(fog_t, 2.5))
@@ -363,10 +529,10 @@ func _sync_atmosphere_and_sun() -> void:
 		_sky_material.set_shader_parameter("cloud_coverage", lerpf(0.54, 0.96, (fog_t - 0.55) / 0.45))
 	_sky_material.set_shader_parameter("fog_overcast", overcast)
 
-	_env.fog_density = fog_density
+	_surface_fog_density = fog_density
 	# Drop aerial perspective as fog gets thick so mist turns into an opaque ghostly blanket
-	_env.fog_aerial_perspective = lerpf(0.90, 0.04, smoothstep(0.35, 0.90, fog_t))
-	_env.fog_sky_affect = lerpf(0.16, 0.97, smoothstep(0.25, 0.88, fog_t))
+	_surface_fog_aerial = lerpf(0.90, 0.04, smoothstep(0.35, 0.90, fog_t))
+	_surface_fog_sky_affect = lerpf(0.16, 0.97, smoothstep(0.25, 0.88, fog_t))
 
 	var fog_col: Color
 	if is_night:
@@ -375,7 +541,7 @@ func _sync_atmosphere_and_sun() -> void:
 		var clear_col: Color = Color(0.54, 0.68, 0.80).lerp(Color(0.86, 0.56, 0.38), sunset_t * 0.75)
 		var soup_col: Color = Color(0.46, 0.53, 0.58).lerp(Color(0.58, 0.50, 0.46), sunset_t * 0.45)
 		fog_col = clear_col.lerp(soup_col, smoothstep(0.25, 0.80, fog_t))
-	_env.fog_light_color = fog_col
+	_surface_fog_color = fog_col
 
 	var night_lamp_factor: float = clampf((10.0 - _sun_elevation_deg) / 16.0, 0.0, 1.0)
 	# Automatically switch on navigation beacons and deck floodlights in thick fog
@@ -383,7 +549,12 @@ func _sync_atmosphere_and_sun() -> void:
 	ship.set_night_lights_factor(night_lamp_factor)
 
 	var effective_sun_dir: Vector3 = Vector3(-0.35, 0.32, -0.88).normalized() if is_night else to_sun
-	ocean.set_sun_state(effective_sun_dir, sun_light.light_color, sun_light.light_energy)
+	ocean.set_sun_state(effective_sun_dir, _surface_sun_color, _surface_sun_energy)
+
+	if _sub_active:
+		_update_submarine_ocean_state()
+	else:
+		_restore_surface_environment()
 
 
 func _sync_sliders_from_state() -> void:
@@ -432,13 +603,12 @@ func _build_hud() -> void:
 	tele_margin.add_child(_telemetry_label)
 
 	var dive_btn := Button.new()
+	dive_btn.focus_mode = Control.FOCUS_NONE
 	dive_btn.text = "Launch Sub [F9]"
 	dive_btn.position = Vector2(390, 18)
 	dive_btn.custom_minimum_size = Vector2(138, 34)
 	dive_btn.add_theme_font_size_override("font_size", 12)
-	dive_btn.pressed.connect(func():
-		get_tree().change_scene_to_file("res://scenes/world/underwater_test.tscn")
-	)
+	dive_btn.pressed.connect(_launch_submarine)
 	_hud_root.add_child(dive_btn)
 
 	# Top-right Ocean, Atmosphere & Performance controls panel

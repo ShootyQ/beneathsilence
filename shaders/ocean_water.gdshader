@@ -41,6 +41,11 @@ uniform float ship_half_beam = 4.2;
 uniform int wake_count = 0;
 uniform vec4 wake_trail[12]; // (world_x, world_z, age_0_to_1, speed_norm)
 
+// First-person submarine dry-cabin exclusion & underwater underside shading
+uniform vec3 sub_cabin_pos = vec3(0.0, -999.0, 0.0);
+uniform float sub_cabin_radius = 0.0;
+uniform float cam_underwater = 0.0;
+
 uniform sampler2D depth_texture : hint_depth_texture, repeat_disable, filter_nearest;
 uniform sampler2D screen_texture : hint_screen_texture, repeat_disable, filter_linear_mipmap;
 
@@ -145,6 +150,14 @@ float linearize_depth(float raw_depth, vec2 screen_uv, mat4 inv_proj) {
 }
 
 void fragment() {
+	// Keep the first-person submarine cabin interior dry when floating/bobbing at the waterline
+	if (sub_cabin_radius > 0.01) {
+		vec3 d_sub = v_world_pos - sub_cabin_pos;
+		if (dot(d_sub, d_sub) < sub_cabin_radius * sub_cabin_radius) {
+			discard;
+		}
+	}
+
 	vec2 wp = v_world_pos.xz;
 	float dist = v_cam_dist;
 
@@ -257,80 +270,103 @@ void fragment() {
 		world_normal_base.y,
 		world_normal_base.z - total_slope.y
 	));
-	NORMAL = normalize((VIEW_MATRIX * vec4(world_normal, 0.0)).xyz);
 
-	// ---- Depth Buffer Thickness & Fast Conditional Underwater Refraction ----
-	float water_depth = -VERTEX.z;
-	float raw_depth_center = texture(depth_texture, SCREEN_UV).r;
-	float scene_depth_center = linearize_depth(raw_depth_center, SCREEN_UV, INV_PROJECTION_MATRIX);
-	float thickness_center = clamp(scene_depth_center - water_depth, 0.0, 120.0);
+	// ---- Underwater Underside View (Snell's Window Looking Up at Rippling Surface) ----
+	if (!FRONT_FACING) {
+		vec3 under_normal = -world_normal;
+		NORMAL = normalize((VIEW_MATRIX * vec4(under_normal, 0.0)).xyz);
+		vec3 world_view = normalize(CAMERA_POSITION_WORLD - v_world_pos);
+		float cos_theta = clamp(dot(under_normal, world_view), 0.0, 1.0);
+		// Critical angle for water->air is ~48.6 deg (cos ~0.66): bright rippling sky inside, dark mirror outside
+		float snell = smoothstep(0.46, 0.78, cos_theta);
+		vec3 sun_dir = normalize(sun_direction);
+		float sun_above = smoothstep(-0.08, 0.16, sun_dir.y);
+		float sun_spark = pow(clamp(dot(reflect(-world_view, under_normal), sun_dir), 0.0, 1.0), 18.0) * sun_above;
+		vec3 sky_window = mix(vec3(0.06, 0.24, 0.30), vec3(0.42, 0.72, 0.80) * max(sun_energy * 0.55, 0.22), sun_above);
+		vec3 tir_col = deep_water_color * 0.85;
+		vec3 under_col = mix(tir_col, sky_window, snell) + sun_color * sun_spark * 0.65 * snell;
+		ALBEDO = tir_col;
+		EMISSION = under_col;
+		ROUGHNESS = 0.08;
+		SPECULAR = 0.35;
+		METALLIC = 0.0;
+		ALPHA = 1.0;
+	} else {
+		NORMAL = normalize((VIEW_MATRIX * vec4(world_normal, 0.0)).xyz);
 
-	vec3 transmittance = exp(-thickness_center * absorption_coeff);
-	vec3 refracted_bg = vec3(0.0);
-	float thickness = thickness_center;
+		// ---- Depth Buffer Thickness & Fast Conditional Underwater Refraction ----
+		float water_depth = -VERTEX.z;
+		float raw_depth_center = texture(depth_texture, SCREEN_UV).r;
+		float scene_depth_center = linearize_depth(raw_depth_center, SCREEN_UV, INV_PROJECTION_MATRIX);
+		float thickness_center = clamp(scene_depth_center - water_depth, 0.0, 120.0);
 
-	// Only pay for screen refraction where water is shallow enough that underwater objects are visible!
-	if (thickness_center < 28.0 && dist < 240.0) {
-		vec2 refract_uv = clamp(
-			SCREEN_UV + total_slope * refraction_strength / max(water_depth * 0.06, 1.0),
-			vec2(0.001),
-			vec2(0.999)
-		);
-		float raw_depth_ref = texture(depth_texture, refract_uv).r;
-		float scene_depth_ref = linearize_depth(raw_depth_ref, refract_uv, INV_PROJECTION_MATRIX);
+		vec3 transmittance = exp(-thickness_center * absorption_coeff);
+		vec3 refracted_bg = vec3(0.0);
+		float thickness = thickness_center;
 
-		vec2 final_uv = (scene_depth_ref >= water_depth) ? refract_uv : SCREEN_UV;
-		thickness = (scene_depth_ref >= water_depth) ? clamp(scene_depth_ref - water_depth, 0.0, 120.0) : thickness_center;
-		transmittance = exp(-thickness * absorption_coeff);
-		refracted_bg = textureLod(screen_texture, final_uv, 0.0).rgb;
+		// Only pay for screen refraction where water is shallow enough that underwater objects are visible!
+		if (thickness_center < 28.0 && dist < 240.0) {
+			vec2 refract_uv = clamp(
+				SCREEN_UV + total_slope * refraction_strength / max(water_depth * 0.06, 1.0),
+				vec2(0.001),
+				vec2(0.999)
+			);
+			float raw_depth_ref = texture(depth_texture, refract_uv).r;
+			float scene_depth_ref = linearize_depth(raw_depth_ref, refract_uv, INV_PROJECTION_MATRIX);
+
+			vec2 final_uv = (scene_depth_ref >= water_depth) ? refract_uv : SCREEN_UV;
+			thickness = (scene_depth_ref >= water_depth) ? clamp(scene_depth_ref - water_depth, 0.0, 120.0) : thickness_center;
+			transmittance = exp(-thickness * absorption_coeff);
+			refracted_bg = textureLod(screen_texture, final_uv, 0.0).rgb;
+		}
+
+		float shallow_t = exp(-thickness * 0.11);
+
+		// ---- Physically-Based Fresnel (Seawater F0 = 0.02) ----
+		vec3 world_view = normalize(CAMERA_POSITION_WORLD - v_world_pos);
+		float n_dot_v = clamp(dot(world_normal, world_view), 0.0, 1.0);
+		float fresnel = 0.02 + 0.98 * pow(1.0 - n_dot_v, 5.0);
+
+		// ---- Subsurface Scattering (Backlit Emerald-Teal Wave Crests) ----
+		vec3 sun_dir = normalize(sun_direction);
+		float sun_above = smoothstep(-0.05, 0.15, sun_dir.y);
+		float crest_factor = smoothstep(-0.1, 1.35 * max(wave_height_scale, 0.25), v_wave_height);
+		vec3 scatter_dir = normalize(sun_dir + world_normal * 0.55);
+		float back_scatter = pow(clamp(dot(world_view, -scatter_dir), 0.0, 1.0), 3.5);
+		float wrap_scatter = clamp(dot(world_normal, sun_dir) * 0.5 + 0.5, 0.0, 1.0);
+		float sss_amount = (back_scatter * 1.15 + wrap_scatter * 0.22) * crest_factor * sss_strength * sun_above;
+		vec3 sss_light = sss_color * sun_color * max(sun_energy, 0.15) * sss_amount * (1.0 - fresnel * 0.65);
+
+		// ---- Multi-Layer Sea Foam (Whitecaps + Hull Contact + Ship Wake) ----
+		float f_tex_a = texture(foam_noise_tex, wp * 0.072 + vec2(ocean_time * 0.015, ocean_time * 0.009)).r;
+		float f_tex_b = texture(foam_noise_tex, wp * 0.205 - vec2(ocean_time * 0.021, -ocean_time * 0.014)).r;
+		float foam_pattern = f_tex_a * 0.62 + f_tex_b * 0.38;
+
+		float crest_compress = clamp((whitecap_threshold - v_jacobian) * 2.4, 0.0, 1.0);
+		float whitecap = smoothstep(0.32, 0.72, crest_compress * foam_pattern * 1.65) * whitecap_intensity;
+		float streaks = smoothstep(0.56, 0.82, f_tex_a * (0.45 + 0.65 * crest_factor)) * 0.20 * whitecap_intensity * smoothstep(0.35, 1.2, wave_height_scale);
+
+		float depth_foam_band = 1.0 - smoothstep(0.0, hull_foam_depth, thickness_center);
+		float contact_foam = smoothstep(0.24, 0.68, depth_foam_band * (0.55 + 0.85 * f_tex_b)) * 0.92;
+		float styled_wake = smoothstep(0.14, 0.68, wake_foam * (0.48 + 0.88 * foam_pattern));
+
+		float total_foam = clamp(max(max(whitecap + streaks, contact_foam), styled_wake), 0.0, 1.0);
+		total_foam *= (1.0 - smoothstep(420.0, 1450.0, dist) * 0.65);
+
+		// ---- Final PBR Composition ----
+		vec3 water_body = mix(deep_water_color, shallow_water_color, shallow_t) * hull_shadow;
+		float bg_weight = (1.0 - fresnel) * (1.0 - total_foam);
+		vec3 refracted_term = refracted_bg * transmittance * bg_weight;
+
+		vec3 diffuse_water = water_body * (vec3(1.0) - transmittance * 0.85);
+		ALBEDO = mix(diffuse_water, foam_color * hull_shadow, total_foam);
+		EMISSION = refracted_term + sss_light * (1.0 - total_foam) * hull_shadow;
+
+		float dist_rough = smoothstep(80.0, 1200.0, dist) * 0.16;
+		float water_rough = clamp(base_roughness + dist_rough + wake_foam * 0.12, 0.02, 0.45);
+		ROUGHNESS = mix(water_rough, 0.84, total_foam);
+		SPECULAR = mix(0.48, 0.12, total_foam);
+		METALLIC = 0.0;
+		ALPHA = 1.0;
 	}
-
-	float shallow_t = exp(-thickness * 0.11);
-
-	// ---- Physically-Based Fresnel (Seawater F0 = 0.02) ----
-	vec3 world_view = normalize(CAMERA_POSITION_WORLD - v_world_pos);
-	float n_dot_v = clamp(dot(world_normal, world_view), 0.0, 1.0);
-	float fresnel = 0.02 + 0.98 * pow(1.0 - n_dot_v, 5.0);
-
-	// ---- Subsurface Scattering (Backlit Emerald-Teal Wave Crests) ----
-	vec3 sun_dir = normalize(sun_direction);
-	float sun_above = smoothstep(-0.05, 0.15, sun_dir.y);
-	float crest_factor = smoothstep(-0.1, 1.35 * max(wave_height_scale, 0.25), v_wave_height);
-	vec3 scatter_dir = normalize(sun_dir + world_normal * 0.55);
-	float back_scatter = pow(clamp(dot(world_view, -scatter_dir), 0.0, 1.0), 3.5);
-	float wrap_scatter = clamp(dot(world_normal, sun_dir) * 0.5 + 0.5, 0.0, 1.0);
-	float sss_amount = (back_scatter * 1.15 + wrap_scatter * 0.22) * crest_factor * sss_strength * sun_above;
-	vec3 sss_light = sss_color * sun_color * max(sun_energy, 0.15) * sss_amount * (1.0 - fresnel * 0.65);
-
-	// ---- Multi-Layer Sea Foam (Whitecaps + Hull Contact + Ship Wake) ----
-	float f_tex_a = texture(foam_noise_tex, wp * 0.072 + vec2(ocean_time * 0.015, ocean_time * 0.009)).r;
-	float f_tex_b = texture(foam_noise_tex, wp * 0.205 - vec2(ocean_time * 0.021, -ocean_time * 0.014)).r;
-	float foam_pattern = f_tex_a * 0.62 + f_tex_b * 0.38;
-
-	float crest_compress = clamp((whitecap_threshold - v_jacobian) * 2.4, 0.0, 1.0);
-	float whitecap = smoothstep(0.32, 0.72, crest_compress * foam_pattern * 1.65) * whitecap_intensity;
-	float streaks = smoothstep(0.56, 0.82, f_tex_a * (0.45 + 0.65 * crest_factor)) * 0.20 * whitecap_intensity * smoothstep(0.35, 1.2, wave_height_scale);
-
-	float depth_foam_band = 1.0 - smoothstep(0.0, hull_foam_depth, thickness_center);
-	float contact_foam = smoothstep(0.24, 0.68, depth_foam_band * (0.55 + 0.85 * f_tex_b)) * 0.92;
-	float styled_wake = smoothstep(0.14, 0.68, wake_foam * (0.48 + 0.88 * foam_pattern));
-
-	float total_foam = clamp(max(max(whitecap + streaks, contact_foam), styled_wake), 0.0, 1.0);
-	total_foam *= (1.0 - smoothstep(420.0, 1450.0, dist) * 0.65);
-
-	// ---- Final PBR Composition ----
-	vec3 water_body = mix(deep_water_color, shallow_water_color, shallow_t) * hull_shadow;
-	float bg_weight = (1.0 - fresnel) * (1.0 - total_foam);
-	vec3 refracted_term = refracted_bg * transmittance * bg_weight;
-
-	vec3 diffuse_water = water_body * (vec3(1.0) - transmittance * 0.85);
-	ALBEDO = mix(diffuse_water, foam_color * hull_shadow, total_foam);
-	EMISSION = refracted_term + sss_light * (1.0 - total_foam) * hull_shadow;
-
-	float dist_rough = smoothstep(80.0, 1200.0, dist) * 0.16;
-	float water_rough = clamp(base_roughness + dist_rough + wake_foam * 0.12, 0.02, 0.45);
-	ROUGHNESS = mix(water_rough, 0.84, total_foam);
-	SPECULAR = mix(0.48, 0.12, total_foam);
-	METALLIC = 0.0;
-	ALPHA = 1.0;
 }
