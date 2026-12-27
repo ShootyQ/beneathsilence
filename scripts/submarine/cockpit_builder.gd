@@ -55,6 +55,9 @@ const Hardware = preload("res://scripts/submarine/cockpit_hardware.gd")
 var hardware: Hardware
 const CABIN_V2 = preload("res://assets/models/cockpit_v2/pressure_cabin.glb")
 const HELM_V2 = preload("res://assets/models/cockpit_v2/helm.glb")
+const Finishes = preload("res://scripts/submarine/cockpit_finishes.gd")
+const EDGE_WEAR = preload("res://assets/models/cockpit_v2/edge_wear.glb")
+var _finishes: Finishes
 var _using_glb_shell: bool = false
 
 
@@ -81,6 +84,9 @@ func build(sub_state: SubmarineState, focus_cb: Callable) -> void:
 	_build_exterior_floodlights()
 	_build_interior_lighting()
 	if use_v2:
+		add_child(EDGE_WEAR.instantiate())
+		_finishes = Finishes.new()
+		_finishes.apply(self)
 		state.state_changed.connect(_on_hardware_change)
 		state.sonar_ping_requested.connect(hardware.flash.bind("yoke_ping"))
 		state.photo_snap_requested.connect(hardware.flash.bind("yoke_snap"))
