@@ -86,32 +86,32 @@ func _init_noise() -> void:
 	_noise_ridge.fractal_octaves = 4
 
 
-## Hybrid terrain height function demonstrating rounded, domain-warped rugged, and ridged jagged terrain.
+## Smooth curved terrain height function (rounded shelves, flowing swells, sweeping canyon).
 func _sample_seafloor_y(x: float, z: float) -> float:
-	# 1. Domain warp offsets bend ridges organically
-	var wx: float = x + _noise_warp.get_noise_2d(x, z) * 28.0
-	var wz: float = z + _noise_warp.get_noise_2d(x + 140.0, z - 90.0) * 28.0
+	# 1. Gentle domain warp creates organic flowing seabed curves
+	var wx: float = x + _noise_warp.get_noise_2d(x, z) * 32.0
+	var wz: float = z + _noise_warp.get_noise_2d(x + 140.0, z - 90.0) * 32.0
 
-	# 2. Rounded rolling shelf
-	var rounded: float = _noise_smooth.get_noise_2d(x, z) * 14.0
+	# 2. Broad rounded rolling shelf
+	var rounded: float = sin(_noise_smooth.get_noise_2d(wx, wz) * PI * 0.5) * 12.0
 
-	# 3. Ridged multifractal for jagged basalt ridges & spires
-	var r_raw: float = 1.0 - absf(_noise_ridge.get_noise_2d(wx, wz))
-	var jagged: float = pow(clampf(r_raw, 0.0, 1.0), 3.0) * 26.0
+	# 3. Smoothly rounded rock mounds around outer basin (no sharp jagged ridges)
+	var mound_raw: float = clampf(_noise_ridge.get_noise_2d(wx * 0.6, wz * 0.6) * 0.5 + 0.5, 0.0, 1.0)
+	var mound: float = (smoothstep(0.22, 0.88, mound_raw) - 0.35) * 22.0
 
-	# Blend jagged spires more strongly toward outer canyon walls, smoother basin near center wreck
 	var dist_center: float = Vector2(x, z + 50.0).length()
-	var jagged_mask: float = smoothstep(32.0, 130.0, dist_center)
+	var outer_mask: float = smoothstep(34.0, 138.0, dist_center)
 
-	var y: float = -54.0 + rounded + jagged * jagged_mask
+	var y: float = -52.0 + rounded + mound * outer_mask
 
-	# 4. Carve a dramatic plunging abyssal trench in the northern quadrant (z < -130)
-	var trench_t: float = smoothstep(-115.0, -215.0, z) * (1.0 - smoothstep(40.0, 160.0, absf(x - 20.0)))
-	y -= trench_t * 285.0 # Drops past 330 m to test crush-depth gauge!
+	# 4. Sweeping U-shaped abyssal canyon in the northern quadrant (z < -115)
+	var trench_z: float = smoothstep(-105.0, -230.0, z)
+	var trench_x: float = exp(-pow((x - 20.0) / 88.0, 2.0))
+	y -= trench_z * trench_x * 285.0
 
-	# Keep a clean flat silt pocket under the sunken wreck at (0, -56)
+	# Smooth curved silt pocket under the sunken wreck at (0, -56)
 	var wreck_d: float = Vector2(x, z + 56.0).length()
-	var wreck_flat: float = 1.0 - smoothstep(14.0, 38.0, wreck_d)
+	var wreck_flat: float = 1.0 - smoothstep(16.0, 44.0, wreck_d)
 	y = lerpf(y, -50.0, wreck_flat)
 
 	return y

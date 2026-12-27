@@ -10,8 +10,8 @@ extends Node3D
 const CHUNK_SIZE: float = 128.0
 const NEAR_RADIUS: int = 1      # 3x3 high-res chunks (384 x 384 m) around player
 const MID_RADIUS: int = 3       # 7x7 total streamed footprint (896 x 896 m)
-const NEAR_GRID: int = 32       # 4 m vertex spacing
-const MID_GRID: int = 12        # ~10.7 m vertex spacing
+const NEAR_GRID: int = 40       # 3.2 m vertex spacing for smooth curved hills
+const MID_GRID: int = 16        # 8.0 m vertex spacing for curved distant silhouettes
 const SKIRT_DROP: float = 14.0  # Vertical skirt hides LOD border transitions
 const MAX_CHUNKS_PER_FRAME: int = 2
 
@@ -324,27 +324,28 @@ func _populate_chunk_scatter(chunk_root: Node3D, coord: Vector2i, x0: float, z0:
 		)).scaled(Vector3(s * rng.randf_range(0.85, 1.35), s * rng.randf_range(0.55, 1.05), s * rng.randf_range(0.85, 1.35)))
 		boulder_xforms.append(Transform3D(basis, Vector3(lx, wy - s * 0.28, lz)))
 
-	# 2. Jagged basalt outcrops & spires on rocky slopes & ridges (16 candidates)
-	for _i in range(16):
-		var lx: float = rng.randf_range(6.0, CHUNK_SIZE - 6.0)
-		var lz: float = rng.randf_range(6.0, CHUNK_SIZE - 6.0)
+	# 2. Smooth water-worn curved basalt mounds nestled into hills & slopes (14 candidates)
+	for _i in range(14):
+		var lx: float = rng.randf_range(8.0, CHUNK_SIZE - 8.0)
+		var lz: float = rng.randf_range(8.0, CHUNK_SIZE - 8.0)
 		var wx: float = x0 + lx
 		var wz: float = z0 + lz
-		if Vector2(wx - 2.0, wz + 56.0).length() < 20.0:
+		if Vector2(wx - 2.0, wz + 56.0).length() < 22.0:
 			continue
 		var wy: float = terrain_math.sample_height(wx, wz)
-		var n: Vector3 = terrain_math.sample_normal(wx, wz, 2.0)
-		# Favor steeper basalt terrain or deeper outcrops
-		if n.y > 0.88 and wy > -45.0:
+		if wy < -240.0:
 			continue
-		var sx: float = rng.randf_range(1.1, 2.6)
-		var sy: float = rng.randf_range(2.2, 6.2)
+		var n: Vector3 = terrain_math.sample_normal(wx, wz, 2.4)
+		if n.y < 0.65:
+			continue
+		var sx: float = rng.randf_range(2.6, 5.4)
+		var sy: float = rng.randf_range(1.1, 2.5)
 		var basis := Basis.from_euler(Vector3(
-			rng.randf_range(-0.22, 0.22),
+			rng.randf_range(-0.14, 0.14),
 			rng.randf_range(0.0, TAU),
-			rng.randf_range(-0.22, 0.22)
-		)).scaled(Vector3(sx, sy, sx * rng.randf_range(0.75, 1.25)))
-		spire_xforms.append(Transform3D(basis, Vector3(lx, wy - 0.65, lz)))
+			rng.randf_range(-0.14, 0.14)
+		)).scaled(Vector3(sx, sy, sx * rng.randf_range(0.75, 1.35)))
+		spire_xforms.append(Transform3D(basis, Vector3(lx, wy - sy * 0.42, lz)))
 
 	# 3. Swaying underwater kelp clusters on sunlit shallow shelves (depth < 44 m, 52 candidates)
 	for _i in range(52):
@@ -364,7 +365,7 @@ func _populate_chunk_scatter(chunk_root: Node3D, coord: Vector2i, x0: float, z0:
 		kelp_xforms.append(Transform3D(basis, Vector3(lx, wy - 0.12, lz)))
 
 	_add_multimesh_batch(chunk_root, "BouldersMM", _boulder_mesh, _rock_material, boulder_xforms)
-	_add_multimesh_batch(chunk_root, "SpiresMM", _spire_mesh, _rock_material, spire_xforms)
+	_add_multimesh_batch(chunk_root, "MoundsMM", _spire_mesh, _rock_material, spire_xforms)
 	_add_multimesh_batch(chunk_root, "KelpMM", _kelp_mesh, _kelp_material, kelp_xforms)
 
 
@@ -403,12 +404,12 @@ func _create_shared_resources() -> void:
 	_terrain_material.set_shader_parameter("basalt_normal_tex", load("res://assets/textures/seafloor/basalt_normal.png"))
 	_terrain_material.set_shader_parameter("caustics_tex", load("res://assets/textures/seafloor/caustics.png"))
 
-	# Wet dark basalt material for instanced boulders & outcrops
+	# Wet dark basalt material for instanced boulders & curved rock mounds
 	_rock_material = StandardMaterial3D.new()
 	_rock_material.albedo_texture = load("res://assets/textures/seafloor/basalt_albedo.png") as Texture2D
 	_rock_material.normal_enabled = true
 	_rock_material.normal_texture = load("res://assets/textures/seafloor/basalt_normal.png") as Texture2D
-	_rock_material.normal_scale = 1.15
+	_rock_material.normal_scale = 1.05
 	_rock_material.albedo_color = Color(0.76, 0.80, 0.84)
 	_rock_material.roughness = 0.84
 	_rock_material.metallic = 0.06
@@ -422,18 +423,18 @@ func _create_shared_resources() -> void:
 
 	_plume_texture = load("res://assets/textures/seafloor/plume_puff.png") as Texture2D
 
-	_boulder_mesh = _make_procedural_rock_mesh(111, 1.0, 0.28)
-	_spire_mesh = _make_procedural_spire_mesh(222)
+	_boulder_mesh = _make_procedural_rock_mesh(111, 1.0, 0.16)
+	_spire_mesh = _make_procedural_mound_mesh(222)
 	_kelp_mesh = _make_kelp_cluster_mesh()
 
 
-## Generates a faceted, organic basalt boulder mesh (no primitive smooth spheres).
+## Generates a smooth-shaded, water-worn organic boulder mesh.
 func _make_procedural_rock_mesh(seed_val: int, radius: float, crag: float) -> ArrayMesh:
 	var sphere := SphereMesh.new()
 	sphere.radius = radius
-	sphere.height = radius * 1.8
-	sphere.radial_segments = 10
-	sphere.rings = 6
+	sphere.height = radius * 1.65
+	sphere.radial_segments = 14
+	sphere.rings = 8
 
 	var mdt := MeshDataTool.new()
 	var arr_mesh := ArrayMesh.new()
@@ -442,54 +443,16 @@ func _make_procedural_rock_mesh(seed_val: int, radius: float, crag: float) -> Ar
 
 	var noise := FastNoiseLite.new()
 	noise.seed = seed_val
-	noise.frequency = 1.6
+	noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	noise.frequency = 1.15
 	noise.fractal_octaves = 2
 
 	for i in range(mdt.get_vertex_count()):
 		var v: Vector3 = mdt.get_vertex(i)
-		var n: float = noise.get_noise_3dv(v * 1.4)
+		var n: float = noise.get_noise_3dv(v * 1.2)
 		v *= (1.0 + n * crag)
 		if v.y < 0.0:
-			v.y *= 0.72 # Flatter bedded base
-		mdt.set_vertex(i, v)
-
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for f in range(mdt.get_face_count()):
-		var v0: Vector3 = mdt.get_vertex(mdt.get_face_vertex(f, 0))
-		var v1: Vector3 = mdt.get_vertex(mdt.get_face_vertex(f, 1))
-		var v2: Vector3 = mdt.get_vertex(mdt.get_face_vertex(f, 2))
-		st.add_vertex(v0)
-		st.add_vertex(v1)
-		st.add_vertex(v2)
-	st.generate_normals()
-	return st.commit()
-
-
-## Generates a rugged tapered basalt spire/outcrop mesh.
-func _make_procedural_spire_mesh(seed_val: int) -> ArrayMesh:
-	var cyl := CylinderMesh.new()
-	cyl.top_radius = 0.22
-	cyl.bottom_radius = 0.95
-	cyl.height = 2.0
-	cyl.radial_segments = 7
-	cyl.rings = 4
-
-	var mdt := MeshDataTool.new()
-	var arr_mesh := ArrayMesh.new()
-	arr_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, cyl.get_mesh_arrays())
-	mdt.create_from_surface(arr_mesh, 0)
-
-	var noise := FastNoiseLite.new()
-	noise.seed = seed_val
-	noise.frequency = 1.9
-
-	for i in range(mdt.get_vertex_count()):
-		var v: Vector3 = mdt.get_vertex(i)
-		v.y += 1.0 # Base at y = 0
-		var n: float = noise.get_noise_3dv(v * 1.5)
-		v.x *= (1.0 + n * 0.32)
-		v.z *= (1.0 - n * 0.28)
+			v.y *= 0.65 # Gently bedded underside
 		mdt.set_vertex(i, v)
 
 	var st := SurfaceTool.new()
@@ -498,6 +461,47 @@ func _make_procedural_spire_mesh(seed_val: int) -> ArrayMesh:
 		st.add_vertex(mdt.get_vertex(mdt.get_face_vertex(f, 0)))
 		st.add_vertex(mdt.get_vertex(mdt.get_face_vertex(f, 1)))
 		st.add_vertex(mdt.get_vertex(mdt.get_face_vertex(f, 2)))
+	st.index()
+	st.generate_normals()
+	return st.commit()
+
+
+## Generates a broad, low, current-worn curved rock dome (replaces sharp spires).
+func _make_procedural_mound_mesh(seed_val: int) -> ArrayMesh:
+	var sphere := SphereMesh.new()
+	sphere.radius = 1.25
+	sphere.height = 1.35
+	sphere.radial_segments = 16
+	sphere.rings = 8
+
+	var mdt := MeshDataTool.new()
+	var arr_mesh := ArrayMesh.new()
+	arr_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, sphere.get_mesh_arrays())
+	mdt.create_from_surface(arr_mesh, 0)
+
+	var noise := FastNoiseLite.new()
+	noise.seed = seed_val
+	noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	noise.frequency = 0.95
+	noise.fractal_octaves = 2
+
+	for i in range(mdt.get_vertex_count()):
+		var v: Vector3 = mdt.get_vertex(i)
+		var n: float = noise.get_noise_3dv(v * 1.1)
+		v.x *= (1.0 + n * 0.18)
+		v.z *= (1.0 - n * 0.16)
+		v.y = (v.y + 0.52) * (0.85 + n * 0.14)
+		if v.y < 0.0:
+			v.y *= 0.55
+		mdt.set_vertex(i, v)
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for f in range(mdt.get_face_count()):
+		st.add_vertex(mdt.get_vertex(mdt.get_face_vertex(f, 0)))
+		st.add_vertex(mdt.get_vertex(mdt.get_face_vertex(f, 1)))
+		st.add_vertex(mdt.get_vertex(mdt.get_face_vertex(f, 2)))
+	st.index()
 	st.generate_normals()
 	return st.commit()
 
