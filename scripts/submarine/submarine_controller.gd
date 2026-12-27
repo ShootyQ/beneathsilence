@@ -21,6 +21,7 @@ var state := SubmarineState.new()
 
 var _cockpit: CockpitBuilder
 var _crt_rig: CrtCameraRig
+var _monitor: MeshInstance3D
 var _sonar: SonarSystem
 var _pilot_cam: Camera3D
 
@@ -103,6 +104,7 @@ func _ready() -> void:
 	add_child(_pilot_cam)
 
 	# Live multi-camera CRT monitor rig (4 switchable exterior cameras)
+	_monitor = _cockpit.get_node("LeftCrtConsole/CrtScreenMesh")
 	_crt_rig = CrtCameraRig.new()
 	_crt_rig.name = "CrtCameraRig"
 	add_child(_crt_rig)
@@ -484,11 +486,18 @@ func _update_pilot_camera(delta: float) -> void:
 	var target_rot: Vector3
 	var target_fov: float
 
+	_crt_rig.set_inspecting(_focus_mode == "crt")
 	match _focus_mode:
 		"crt":
-			target_pos = Vector3(-0.34, -0.22, -0.38)
-			target_rot = Vector3(deg_to_rad(-24.0), deg_to_rad(30.0), 0.0)
-			target_fov = 44.0
+			# Look squarely at the glass. Leave room for the camera buttons at right.
+			var panel := global_transform.affine_inverse() * _monitor.global_transform
+			var size := get_viewport().get_visible_rect().size
+			var aspect := size.x / maxf(size.y, 1.0)
+			var width := maxf(.252 * aspect, .31)
+			var offset := clampf((width - .31) * .5, 0, .04)
+			target_pos = panel * Vector3(offset, 0, .33)
+			target_rot = panel.basis.get_euler()
+			target_fov = rad_to_deg(2.0 * atan(width / (aspect * .66)))
 		"sonar":
 			target_pos = Vector3(0.34, -0.22, -0.38)
 			target_rot = Vector3(deg_to_rad(-24.0), deg_to_rad(-30.0), 0.0)
@@ -550,7 +559,7 @@ func _set_hovered(ctrl: CockpitInteractable) -> void:
 			_hovered.set_hovered(true)
 
 	if _tooltip_panel != null and _tooltip_label != null:
-		if _hovered != null:
+		if _hovered != null and not (_focus_mode == "crt" and _hovered.control_id == "crt_focus"):
 			_tooltip_label.text = _hovered.get_tooltip()
 			_tooltip_panel.visible = true
 		else:

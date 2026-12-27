@@ -1,12 +1,10 @@
 class_name CrtCameraRig
 extends Node3D
 
-## Drives the cockpit's usable CRT monitor via ONE lightweight 320x240 SubViewport
-## shared across 4 selectable exterior Camera3Ds (Bow, Belly, Stern, Mast Zoom).
-## Renders at ~30 Hz for authentic vintage CCTV feel and near-zero laptop FPS cost,
-## and captures real PNG evidence photos to user://photos/.
-
-const VIEWPORT_SIZE := Vector2i(320, 240)
+## All four cameras share one 4:3 render target. Reserve full resolution
+## for the inspection view and for the frame recorded by the shutter.
+const PREVIEW_SIZE := Vector2i(640, 480)
+const INSPECTION_SIZE := Vector2i(1440, 1080)
 const UPDATE_INTERVAL: float = 1.0 / 30.0
 
 var state: SubmarineState
@@ -19,6 +17,10 @@ var _overlay_label: Label
 var _rec_dot: ColorRect
 var _update_accum: float = 0.0
 var _snap_flash: float = 0.0
+var _reticle_h: ColorRect
+var _reticle_v: ColorRect
+var _inspecting := false
+var _pending_number := 0
 var _rec_blink: float = 0.0
 
 
@@ -35,7 +37,7 @@ func setup(sub_state: SubmarineState, mat: ShaderMaterial, mount_parent: Node3D,
 
 	_viewport = SubViewport.new()
 	_viewport.name = "CrtSubViewport"
-	_viewport.size = VIEWPORT_SIZE
+	_viewport.size = PREVIEW_SIZE
 	_viewport.gui_disable_input = true
 	_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 	_viewport.msaa_3d = Viewport.MSAA_DISABLED
@@ -83,29 +85,50 @@ func _build_crt_overlay() -> void:
 
 	# Subtle corner framing brackets inside the CCTV feed
 	_overlay_label = Label.new()
-	_overlay_label.position = Vector2(10, 8)
-	_overlay_label.add_theme_font_size_override("font_size", 11)
+	_overlay_label.add_theme_color_override("font_outline_color", Color(0,0,0,.8))
 	_overlay_label.add_theme_color_override("font_color", Color(0.86, 1.0, 0.92, 0.92))
 	ui.add_child(_overlay_label)
 
 	_rec_dot = ColorRect.new()
-	_rec_dot.position = Vector2(VIEWPORT_SIZE.x - 22, 10)
-	_rec_dot.size = Vector2(9, 9)
 	_rec_dot.color = Color(1.0, 0.22, 0.18, 0.95)
 	ui.add_child(_rec_dot)
+	_reticle_h = ColorRect.new()
+	_reticle_v = ColorRect.new()
+	for line in [_reticle_h, _reticle_v]:
+		line.color = Color(0.75, 1.0, 0.85, 0.45)
+		ui.add_child(line)
+	_layout_overlay()
 
-	# Center cross reticle
-	var h_line := ColorRect.new()
-	h_line.position = Vector2(VIEWPORT_SIZE.x * 0.5 - 14, VIEWPORT_SIZE.y * 0.5 - 1)
-	h_line.size = Vector2(28, 1)
-	h_line.color = Color(0.75, 1.0, 0.85, 0.45)
-	ui.add_child(h_line)
 
-	var v_line := ColorRect.new()
-	v_line.position = Vector2(VIEWPORT_SIZE.x * 0.5 - 1, VIEWPORT_SIZE.y * 0.5 - 14)
-	v_line.size = Vector2(1, 28)
-	v_line.color = Color(0.75, 1.0, 0.85, 0.45)
-	ui.add_child(v_line)
+func _layout_overlay() -> void:
+	var size := Vector2(_viewport.size)
+	var large := _viewport.size == INSPECTION_SIZE
+	var margin := 44 if large else 22
+	var dot := 16 if large else 9
+	_overlay_label.position = Vector2(margin, margin)
+	_overlay_label.add_theme_font_size_override("font_size", 28 if large else 16)
+	_overlay_label.add_theme_constant_override("outline_size", 5 if large else 3)
+	_rec_dot.position = Vector2(size.x - margin - dot, margin)
+	_rec_dot.size = Vector2.ONE * dot
+	_reticle_h.size = Vector2(60, 2) if large else Vector2(30, 2)
+	_reticle_v.size = Vector2(_reticle_h.size.y, _reticle_h.size.x)
+	for line in [_reticle_h, _reticle_v]:
+		line.position = (size - line.size) * .5
+
+
+func set_inspecting(enabled: bool) -> void:
+	if enabled == _inspecting:
+		return
+	_inspecting = enabled
+	_sync_resolution()
+
+
+func _sync_resolution() -> void:
+	var size := INSPECTION_SIZE if _inspecting or _pending_number > 0 else PREVIEW_SIZE
+	if size != _viewport.size:
+		_viewport.size = size
+		_layout_overlay()
+		_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
 func _on_state_changed(key: String) -> void:
@@ -137,7 +160,7 @@ func _process(delta: float) -> void:
 		crt_material.set_shader_parameter("power_on", 1.0 if powered else 0.0)
 		crt_material.set_shader_parameter("display_mode", state.crt_display_mode)
 		crt_material.set_shader_parameter("snap_flash", _snap_flash)
-		var depth_static: float = clampf(0.06 + (state.depth_m / 400.0) * 0.14, 0.05, 0.28)
+		var depth_static: float = lerpf(.008, .028, clampf(state.depth_m / 400.0, 0.0, 1.0))
 		crt_material.set_shader_parameter("static_amount", depth_static)
 
 	if not powered:
@@ -155,35 +178,44 @@ func _process(delta: float) -> void:
 			mode_name,
 			state.depth_m,
 			int(round(state.heading_deg)) % 360,
-			state.photo_count,
+			maxi(state.photo_count, _pending_number),
 		]
 
 	# Refresh CRT at 30 Hz (smooth CCTV look while keeping laptop GPU fast)
 	_update_accum += delta
 	if _update_accum >= UPDATE_INTERVAL:
-		_update_accum = 0.0
+		_update_accum = fmod(_update_accum, UPDATE_INTERVAL)
 		_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
 func _capture_evidence_photo() -> void:
-	if _viewport == null or not state.is_camera_powered():
+	if _viewport == null or not state.is_camera_powered() or _pending_number > 0:
 		return
+	var dir := "user://photos"
+	var number := state.photo_count + 1
+	var path := "%s/dive_img_%03d_cam%d.png" % [dir, number, state.active_camera + 1]
+	while FileAccess.file_exists(path):
+		number += 1
+		path = "%s/dive_img_%03d_cam%d.png" % [dir, number, state.active_camera + 1]
+	_pending_number = number
+	var camera := state.active_camera
 	_snap_flash = 1.0
-	state.photo_count += 1
+	_sync_resolution()
 	_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
-
-	var img: Image = _viewport.get_texture().get_image()
-	if img != null and not img.is_empty():
-		var dir_path: String = "user://photos"
-		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(dir_path))
-		var fname: String = "%s/dive_img_%03d_cam%d.png" % [dir_path, state.photo_count, state.active_camera + 1]
-		var err: Error = img.save_png(fname)
-		if err == OK:
-			state.emit_signal("status_toast", "EVIDENCE SAVED: IMG #%03d (%s)" % [
-				state.photo_count,
-				SubmarineState.CAMERA_NAMES[state.active_camera],
-			])
-		else:
-			state.emit_signal("status_toast", "PHOTO CAPTURED: IMG #%03d" % state.photo_count)
-	else:
-		state.emit_signal("status_toast", "PHOTO CAPTURED: IMG #%03d" % state.photo_count)
+	# Resizing invalidates the previous frame. Read only after the camera drew.
+	await RenderingServer.frame_post_draw
+	var image: Image = _viewport.get_texture().get_image()
+	_pending_number = 0
+	_sync_resolution()
+	if camera != state.active_camera or image == null or image.get_size() != INSPECTION_SIZE:
+		state.status_toast.emit("CAMERA FRAME UNAVAILABLE")
+		return
+	var err := DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(dir))
+	if err == OK:
+		err = image.save_png(path)
+	if err != OK:
+		state.status_toast.emit("PHOTO SAVE FAILED — " + error_string(err))
+		return
+	state.photo_count = number
+	state.status_toast.emit("EVIDENCE SAVED: IMG #%03d (%s)" % [
+		number, SubmarineState.CAMERA_NAMES[state.active_camera]])

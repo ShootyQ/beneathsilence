@@ -17,12 +17,12 @@ float hash12(vec2 p) {
 void fragment() {
 	// Subtle CRT barrel warp
 	vec2 centered = UV * 2.0 - 1.0;
-	vec2 warp = centered * (1.0 + dot(centered, centered) * 0.085);
+	vec2 warp = centered * (1.0 + dot(centered, centered) * 0.012);
 	vec2 uv = warp * 0.5 + 0.5;
 
 	// Rounded dark glass bezel edge
 	float inside = step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);
-	float vignette = clamp(1.0 - dot(centered, centered) * 0.42, 0.0, 1.0);
+	float vignette = clamp(1.0 - dot(centered, centered) * 0.14, 0.0, 1.0);
 
 	if (power_on < 0.05 || inside < 0.5) {
 		// Unpowered dark CRT glass
@@ -50,9 +50,9 @@ void fragment() {
 		}
 
 		// Classic CRT horizontal scanlines + subtle rolling hum bar
-		float scan = 0.88 + 0.12 * sin(uv.y * 240.0 * 3.14159);
-		float hum_bar = 1.0 + 0.06 * sin(uv.y * 9.0 - TIME * 1.8);
-		float grain = (hash12(floor(uv * vec2(320.0, 240.0)) + fract(TIME * 37.0)) - 0.5) * static_amount;
+		float scan = 0.98 + 0.02 * sin(uv.y * 240.0 * 3.14159);
+		float hum_bar = 1.0 + 0.01 * sin(uv.y * 9.0 - TIME * 1.8);
+		float grain = (hash12(floor(uv * vec2(textureSize(feed_texture, 0))) + fract(TIME * 37.0)) - 0.5) * static_amount;
 
 		vec3 col = (graded * scan * hum_bar + vec3(grain)) * vignette * power_on;
 		col = mix(col, vec3(0.95, 1.0, 0.98), snap_flash);
