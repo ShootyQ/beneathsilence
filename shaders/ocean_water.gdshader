@@ -271,21 +271,41 @@ void fragment() {
 		world_normal_base.z - total_slope.y
 	));
 
-	// ---- Underwater Underside View (Snell's Window Looking Up at Rippling Surface) ----
+	// ---- Underwater Underside View (Snell's Window + Refracted Sun Disc Looking Up) ----
 	if (!FRONT_FACING) {
 		vec3 under_normal = -world_normal;
 		NORMAL = normalize((VIEW_MATRIX * vec4(under_normal, 0.0)).xyz);
 		vec3 world_view = normalize(CAMERA_POSITION_WORLD - v_world_pos);
+		vec3 ray_up = -world_view;
 		float cos_theta = clamp(dot(under_normal, world_view), 0.0, 1.0);
 		// Critical angle for water->air is ~48.6 deg (cos ~0.66): bright rippling sky inside, dark mirror outside
-		float snell = smoothstep(0.46, 0.78, cos_theta);
+		float snell = smoothstep(0.42, 0.76, cos_theta);
+		float snell_rim = smoothstep(0.38, 0.56, cos_theta) * (1.0 - smoothstep(0.62, 0.84, cos_theta));
+
 		vec3 sun_dir = normalize(sun_direction);
 		float sun_above = smoothstep(-0.08, 0.16, sun_dir.y);
-		float sun_spark = pow(clamp(dot(reflect(-world_view, under_normal), sun_dir), 0.0, 1.0), 18.0) * sun_above;
-		vec3 sky_window = mix(vec3(0.06, 0.24, 0.30), vec3(0.42, 0.72, 0.80) * max(sun_energy * 0.55, 0.22), sun_above);
-		vec3 tir_col = deep_water_color * 0.85;
-		vec3 under_col = mix(tir_col, sky_window, snell) + sun_color * sun_spark * 0.65 * snell;
-		ALBEDO = tir_col;
+		// Refract sun vector into water (Snell's law, eta = 0.75) so looking toward the sun from below aligns cleanly
+		vec3 refracted_to_sun = normalize(vec3(sun_dir.x * 0.75, max(sun_dir.y, 0.20), sun_dir.z * 0.75));
+		// Wave normal distorts the refracted sun rays into shimmering underwater sun-ribbons
+		vec3 disturbed_ray = normalize(ray_up + vec3(total_slope.x, 0.0, total_slope.y) * 0.65);
+		float sun_align = clamp(dot(disturbed_ray, refracted_to_sun), 0.0, 1.0);
+		float sun_disc = pow(sun_align, 72.0) * 2.4 + pow(sun_align, 12.0) * 0.68;
+		float sun_halo = pow(sun_align, 3.2) * 0.38;
+
+		// Depth absorption dims the overhead window naturally as the sub sinks past 50-110 m
+		float cam_depth = max(0.0, v_world_pos.y - CAMERA_POSITION_WORLD.y);
+		float depth_atten = exp(-cam_depth * 0.017);
+
+		vec3 sky_day = mix(vec3(0.16, 0.56, 0.66), vec3(0.54, 0.88, 0.94), clamp(sun_energy * 0.52, 0.0, 1.0));
+		vec3 sky_window = mix(vec3(0.04, 0.16, 0.22), sky_day, sun_above);
+		vec3 tir_col = deep_water_color * mix(0.65, 1.15, depth_atten);
+		vec3 sun_glare = mix(vec3(0.45, 0.92, 0.96), sun_color, 0.68) * (sun_disc + sun_halo) * sun_above * max(sun_energy * 0.65, 0.25);
+
+		// Subtle sparkling foam/crest glow visible from underneath
+		float crest_glow = smoothstep(0.15, 0.95, v_wave_height) * 0.14 * sun_above * snell;
+		vec3 under_col = (mix(tir_col, sky_window, snell) + sun_glare * (0.28 + 0.72 * snell) + sky_day * (snell_rim * 0.18 + crest_glow)) * depth_atten;
+
+		ALBEDO = tir_col * depth_atten;
 		EMISSION = under_col;
 		ROUGHNESS = 0.08;
 		SPECULAR = 0.35;

@@ -12,6 +12,7 @@ extends Node3D
 @onready var submarine: SubmarineController = $Submarine
 
 var _env: Environment
+var _sun_shafts: UnderwaterSunShafts
 var _beacon_lights: Array[OmniLight3D] = []
 var _noise_smooth := FastNoiseLite.new()
 var _noise_warp := FastNoiseLite.new()
@@ -34,6 +35,10 @@ func _ready() -> void:
 	_build_lost_research_probe()
 	_build_surface_ceiling()
 
+	_sun_shafts = UnderwaterSunShafts.new()
+	_sun_shafts.name = "UnderwaterSunShafts"
+	add_child(_sun_shafts)
+
 	# Position submarine facing the looming sunken wreck silhouette through the underwater haze
 	submarine.global_position = Vector3(0.0, -34.0, 0.0)
 
@@ -54,12 +59,25 @@ func _process(_delta: float) -> void:
 	var bg_col: Color = shallow_col.lerp(mid_col, twilight_t).lerp(deep_col, abyss_t)
 	_env.background_color = bg_col
 	_env.fog_light_color = bg_col.lightened(0.06)
-	_env.fog_density = lerpf(0.017, 0.032, abyss_t)
+	_env.fog_density = lerpf(0.016, 0.032, abyss_t)
+	_env.fog_sun_scatter = 0.55 * (1.0 - smoothstep(10.0, 75.0, depth))
 	_env.ambient_light_color = bg_col.lightened(0.14)
-	_env.ambient_light_energy = lerpf(0.55, 0.09, clampf(depth / 180.0, 0.0, 1.0))
+	_env.ambient_light_energy = lerpf(0.58, 0.09, clampf(depth / 180.0, 0.0, 1.0))
 
 	if sun_light != null:
-		sun_light.light_energy = lerpf(0.65, 0.02, clampf(depth / 140.0, 0.0, 1.0))
+		sun_light.light_energy = lerpf(0.85, 0.02, clampf(depth / 140.0, 0.0, 1.0))
+
+	if _sun_shafts != null:
+		_sun_shafts.update_lighting(
+			submarine.get_pilot_eye_world_position(),
+			0.0,
+			Vector3(0.35, 0.72, -0.58).normalized(),
+			Color(0.88, 0.96, 1.0),
+			1.4,
+			1.0,
+			0.15,
+			1.0
+		)
 
 	# Slow eerie pulse on submerged emergency beacons
 	var t_sec: float = Time.get_ticks_msec() * 0.001

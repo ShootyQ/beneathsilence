@@ -112,20 +112,28 @@ void fragment() {
 	METALLIC = mix(0.02, 0.08, rock_mask);
 	SPECULAR = mix(0.18, 0.42, rock_mask);
 
-	// Shallow-water sunlight caustics (dancing refracted light web, fades cleanly by ~42 m)
-	float sun_above = smoothstep(-0.04, 0.22, normalize(sun_direction).y);
-	float depth_fade = 1.0 - smoothstep(4.0, caustics_max_depth, depth_m);
-	float up_face = smoothstep(0.15, 0.75, wn.y);
-	float caust_vis = sun_above * depth_fade * up_face * detail_fade * caustics_strength * clamp(sun_energy * 0.6, 0.0, 1.3);
+	// Shallow-water sunlight caustics projected along the refracted sun ray (fades cleanly by ~45 m)
+	vec3 s_dir = normalize(sun_direction);
+	float sun_above = smoothstep(-0.04, 0.20, s_dir.y);
+	float depth_fade = 1.0 - smoothstep(3.0, caustics_max_depth, depth_m);
+	vec3 refr_sun = normalize(vec3(s_dir.x * 0.75, max(s_dir.y, 0.24), s_dir.z * 0.75));
+	float sun_face = smoothstep(0.08, 0.78, dot(wn, refr_sun));
+	float caust_vis = sun_above * depth_fade * sun_face * detail_fade * caustics_strength * clamp(sun_energy * 0.68, 0.0, 1.45);
 
 	if (caust_vis > 0.005) {
-		vec2 c_uv1 = v_world_pos.xz * 0.068 + vec2(TIME * 0.024, TIME * 0.017);
-		vec2 c_uv2 = v_world_pos.xz * 0.095 + vec2(-TIME * 0.021, TIME * 0.028);
+		// Project world XZ onto the surface along the refracted sunlight angle so caustics slant realistically!
+		vec2 proj_xz = v_world_pos.xz + (refr_sun.xz / max(refr_sun.y, 0.35)) * min(depth_m, 36.0);
+		vec2 c_uv1 = proj_xz * 0.064 + vec2(TIME * 0.025, TIME * 0.018);
+		vec2 c_uv2 = proj_xz * 0.092 + vec2(-TIME * 0.020, TIME * 0.029);
 		float c1 = texture(caustics_tex, c_uv1).r;
 		float c2 = texture(caustics_tex, c_uv2).r;
-		float caustic_net = clamp(min(c1, c2) * 1.85 + (c1 * c2) * 1.4, 0.0, 1.0);
-		vec3 caust_tint = mix(vec3(0.28, 0.78, 0.86), sun_color * vec3(0.62, 0.96, 1.0), 0.55);
-		EMISSION = caust_tint * caustic_net * caust_vis * 0.62;
+		float caustic_net = clamp(min(c1, c2) * 2.0 + (c1 * c2) * 1.55, 0.0, 1.0);
+		// Shift from warm golden-cyan right under the surface -> crisp marine turquoise deeper down
+		float warm_shallow = 1.0 - smoothstep(4.0, 22.0, depth_m);
+		vec3 caust_tint = mix(vec3(0.24, 0.78, 0.88), sun_color * vec3(0.86, 0.98, 1.0), 0.38 + warm_shallow * 0.42);
+		// Gentle ambient sky-bounce fill makes curved hills glow softly in shallow sunlit water
+		vec3 water_bounce = caust_tint * (0.045 * sun_face * depth_fade * sun_above * clamp(sun_energy * 0.55, 0.0, 1.0));
+		EMISSION = caust_tint * caustic_net * caust_vis * 0.78 + water_bounce;
 	} else {
 		EMISSION = vec3(0.0);
 	}

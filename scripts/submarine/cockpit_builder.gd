@@ -782,26 +782,24 @@ func _build_exterior_floodlights() -> void:
 func _make_light_cone(pos: Vector3, rot_deg: Vector3) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	var cone := CylinderMesh.new()
-	cone.top_radius = 0.06
-	cone.bottom_radius = 1.95
-	cone.height = 6.5
-	cone.radial_segments = 16
+	cone.top_radius = 0.08
+	cone.bottom_radius = 3.15
+	cone.height = 13.5
+	cone.radial_segments = 20
 	cone.cap_top = false
 	cone.cap_bottom = false
 	mi.mesh = cone
 
-	var mat := StandardMaterial3D.new()
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	mat.albedo_color = Color(0.55, 0.78, 0.88, 0.055)
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://shaders/floodlight_beam.gdshader") as Shader
+	mat.set_shader_parameter("scatter_tex", load("res://assets/textures/seafloor/caustics.png"))
+	mat.set_shader_parameter("beam_color", Vector3(0.68, 0.90, 0.96))
+	mat.set_shader_parameter("beam_intensity", 0.14)
 	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 	var aim_basis := Basis.from_euler(Vector3(deg_to_rad(rot_deg.x), deg_to_rad(rot_deg.y), 0.0))
-	mi.position = pos + aim_basis * Vector3(0.0, 0.0, -3.25)
+	mi.position = pos + aim_basis * Vector3(0.0, 0.0, -6.75)
 	mi.rotation_degrees = Vector3(90.0 + rot_deg.x, rot_deg.y, 0.0)
 	return mi
 

@@ -15,6 +15,7 @@ var _sky: Sky
 var _sky_material: ShaderMaterial
 var _env: Environment
 var _seafloor: SeafloorChunkManager
+var _sun_shafts: UnderwaterSunShafts
 var _beacon_lights: Array[OmniLight3D] = []
 var _sub_active: bool = false
 
@@ -23,9 +24,12 @@ var _surface_fog_density: float = 0.00055
 var _surface_fog_color: Color = Color(0.54, 0.68, 0.80)
 var _surface_fog_aerial: float = 0.90
 var _surface_fog_sky_affect: float = 0.15
+var _surface_fog_sun_scatter: float = 0.30
+var _surface_sun_dir: Vector3 = Vector3(0.45, 0.36, -0.82)
 var _surface_sun_color: Color = Color(1.0, 0.97, 0.92)
 var _surface_sun_energy: float = 1.9
 var _surface_shadow_enabled: bool = true
+var _godray_quality_scale: float = 1.0
 
 # HUD nodes
 var _hud_layer: CanvasLayer
@@ -53,6 +57,10 @@ func _ready() -> void:
 	_setup_environment()
 	_setup_sun()
 	_setup_seafloor_streamer()
+
+	_sun_shafts = UnderwaterSunShafts.new()
+	_sun_shafts.name = "UnderwaterSunShafts"
+	add_child(_sun_shafts)
 
 	# Wire cross-references cleanly
 	ship.set_ocean(ocean)
@@ -181,6 +189,8 @@ func _recover_submarine() -> void:
 	if _seafloor != null:
 		_seafloor.set_focus_target(ship)
 		_seafloor.set_collision_enabled(false)
+	if _sun_shafts != null:
+		_sun_shafts.visible = false
 	_restore_surface_environment()
 	ship.set_controls_enabled(true)
 	orbit_cam.set_active(true)
@@ -200,6 +210,7 @@ func _restore_surface_environment() -> void:
 	_env.fog_light_color = _surface_fog_color
 	_env.fog_aerial_perspective = _surface_fog_aerial
 	_env.fog_sky_affect = _surface_fog_sky_affect
+	_env.fog_sun_scatter = _surface_fog_sun_scatter
 	if sun_light != null:
 		sun_light.light_color = _surface_sun_color
 		sun_light.light_energy = _surface_sun_energy
@@ -224,26 +235,43 @@ func _update_submarine_ocean_state() -> void:
 		cutout_radius = 1.38 * fade_out
 	ocean.set_submarine_cutout(cabin_center, cutout_radius, sub_t)
 
+	if _sun_shafts != null:
+		_sun_shafts.update_lighting(
+			eye_pos,
+			wave_y,
+			_surface_sun_dir,
+			_surface_sun_color,
+			_surface_sun_energy,
+			sub_t,
+			_fog_thickness,
+			_godray_quality_scale
+		)
+
 	if sub_t <= 0.02:
 		_restore_surface_environment()
 		return
 
 	var depth: float = maxf(0.0, eye_submersion)
-	var twilight_t: float = clampf(depth / 120.0, 0.0, 1.0)
-	var abyss_t: float = clampf((depth - 90.0) / 170.0, 0.0, 1.0)
+	var sun_day: float = smoothstep(-0.06, 0.22, _surface_sun_dir.y) * clampf(_surface_sun_energy * 0.58, 0.15, 1.15)
+	var shallow_t: float = 1.0 - smoothstep(4.0, 32.0, depth)
+	var twilight_t: float = clampf(depth / 115.0, 0.0, 1.0)
+	var abyss_t: float = clampf((depth - 85.0) / 165.0, 0.0, 1.0)
 
-	var shallow_col := Color(0.024, 0.095, 0.125)
-	var mid_col := Color(0.008, 0.032, 0.048)
+	# Rich sunlit shallow emerald-teal -> moody twilight navy -> pitch-black abyss
+	var sunlit_col := Color(0.030, 0.135, 0.175).lerp(Color(0.045, 0.145, 0.165), clampf((10.0 - _sun_elevation_deg) / 14.0, 0.0, 0.5))
+	var night_shallow := Color(0.008, 0.026, 0.040)
+	var shallow_col: Color = night_shallow.lerp(sunlit_col, sun_day)
+	var mid_col := Color(0.008, 0.032, 0.050)
 	var deep_col := Color(0.002, 0.007, 0.014)
 	var uw_col: Color = shallow_col.lerp(mid_col, twilight_t).lerp(deep_col, abyss_t)
-	var uw_fog_density: float = lerpf(0.017, 0.032, abyss_t)
-	var uw_ambient_energy: float = lerpf(0.55, 0.09, clampf(depth / 180.0, 0.0, 1.0))
+	var uw_fog_density: float = lerpf(0.014, 0.032, abyss_t)
+	var uw_ambient_energy: float = lerpf(lerpf(0.24, 0.68, sun_day), 0.08, clampf(depth / 170.0, 0.0, 1.0))
 
 	if sub_t > 0.45:
 		_env.background_mode = Environment.BG_COLOR
 		_env.background_color = uw_col
 		_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-		_env.ambient_light_color = uw_col.lightened(0.14)
+		_env.ambient_light_color = uw_col.lightened(0.16)
 		_env.ambient_light_energy = uw_ambient_energy
 	else:
 		_env.background_mode = Environment.BG_SKY
@@ -251,13 +279,19 @@ func _update_submarine_ocean_state() -> void:
 		_env.ambient_light_energy = lerpf(1.0, uw_ambient_energy, sub_t / 0.45)
 
 	_env.fog_density = lerpf(_surface_fog_density, uw_fog_density, sub_t)
-	_env.fog_light_color = _surface_fog_color.lerp(uw_col.lightened(0.06), sub_t)
+	_env.fog_light_color = _surface_fog_color.lerp(uw_col.lightened(0.07), sub_t)
 	_env.fog_aerial_perspective = lerpf(_surface_fog_aerial, 0.0, sub_t)
 	_env.fog_sky_affect = lerpf(_surface_fog_sky_affect, 1.0, sub_t)
+	# Zero-cost native Tyndall sun halo when looking toward the sunlit surface underwater!
+	var uw_sun_scatter: float = 0.62 * sun_day * (1.0 - smoothstep(10.0, 75.0, depth))
+	_env.fog_sun_scatter = lerpf(_surface_fog_sun_scatter, uw_sun_scatter, sub_t)
 
 	if sun_light != null:
-		var uw_sun_col := Color(0.32, 0.62, 0.72)
-		var uw_sun_energy: float = lerpf(0.65, 0.02, clampf(depth / 140.0, 0.0, 1.0))
+		# Warm golden-cyan right below waves -> vivid oceanic cyan -> dim twilight cobalt -> abyss
+		var shallow_sun := _surface_sun_color.lerp(Color(0.38, 0.84, 0.92), 0.58)
+		var deep_sun := Color(0.18, 0.46, 0.62)
+		var uw_sun_col: Color = deep_sun.lerp(shallow_sun, shallow_t)
+		var uw_sun_energy: float = lerpf(lerpf(0.18, 1.15, sun_day), 0.02, clampf(depth / 135.0, 0.0, 1.0))
 		sun_light.light_color = _surface_sun_color.lerp(uw_sun_col, sub_t)
 		sun_light.light_energy = lerpf(_surface_sun_energy, uw_sun_energy, sub_t)
 		sun_light.shadow_enabled = _surface_shadow_enabled and (sub_t < 0.5)
@@ -343,6 +377,7 @@ func _apply_quality_preset(preset: String) -> void:
 			_env.ssao_enabled = false
 			_env.glow_enabled = false
 			_surface_shadow_enabled = false
+			_godray_quality_scale = 0.65
 			sun_light.shadow_enabled = false
 			_sky.radiance_size = Sky.RADIANCE_SIZE_128
 		"balanced":
@@ -352,6 +387,7 @@ func _apply_quality_preset(preset: String) -> void:
 			_env.ssao_enabled = false
 			_env.glow_enabled = true
 			_surface_shadow_enabled = true
+			_godray_quality_scale = 1.0
 			sun_light.shadow_enabled = true
 			sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 			_sky.radiance_size = Sky.RADIANCE_SIZE_128
@@ -362,6 +398,7 @@ func _apply_quality_preset(preset: String) -> void:
 			_env.ssao_enabled = true
 			_env.glow_enabled = true
 			_surface_shadow_enabled = true
+			_godray_quality_scale = 1.25
 			sun_light.shadow_enabled = true
 			sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 			_sky.radiance_size = Sky.RADIANCE_SIZE_256
@@ -488,6 +525,8 @@ func _sync_atmosphere_and_sun() -> void:
 	# Drop aerial perspective as fog gets thick so mist turns into an opaque ghostly blanket
 	_surface_fog_aerial = lerpf(0.90, 0.04, smoothstep(0.35, 0.90, fog_t))
 	_surface_fog_sky_affect = lerpf(0.16, 0.97, smoothstep(0.25, 0.88, fog_t))
+	# Zero-cost golden/silver sun bloom through surface mist and fog
+	_surface_fog_sun_scatter = 0.14 if is_night else lerpf(0.26, 0.56, maxf(sunset_t * 0.85, fog_t * 0.55))
 
 	var fog_col: Color
 	if is_night:
@@ -504,9 +543,10 @@ func _sync_atmosphere_and_sun() -> void:
 	ship.set_night_lights_factor(night_lamp_factor)
 
 	var effective_sun_dir: Vector3 = Vector3(-0.35, 0.32, -0.88).normalized() if is_night else to_sun
+	_surface_sun_dir = to_sun if not is_night else Vector3(0.0, -0.35, -0.94).normalized()
 	ocean.set_sun_state(effective_sun_dir, _surface_sun_color, _surface_sun_energy)
 	if _seafloor != null:
-		_seafloor.set_sun_state(effective_sun_dir, _surface_sun_color, _surface_sun_energy)
+		_seafloor.set_sun_state(_surface_sun_dir, _surface_sun_color, _surface_sun_energy)
 
 	if _sub_active:
 		_update_submarine_ocean_state()
