@@ -58,6 +58,7 @@ var _ambience: AudioStreamPlayer
 # Head-look & focus camera state
 var _crosshair_mode: bool = false
 var _rmb_looking: bool = false
+var _rmb_cursor_pos := Vector2.ZERO
 var _head_yaw: float = 0.0
 var _head_pitch: float = -0.06
 var _focus_mode: String = "cockpit" # "cockpit", "crt", "sonar", "overhead"
@@ -165,7 +166,7 @@ func _ready() -> void:
 		Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 		if _ambience != null:
 			_ambience.play()
-		_show_toast("W/S to move • Tab mouse steering • Q/E dive/rise")
+		_show_toast("Hold RMB and steer to drive • Release to hover • Q/E dive/rise")
 	else:
 		set_active_control(false)
 
@@ -428,6 +429,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_F8:
 				_set_assisted_piloting(not assisted_piloting)
 			KEY_TAB:
+				if assisted_piloting and _rmb_looking:
+					_set_right_mouse(false)
 				_crosshair_mode = not _crosshair_mode
 				Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED if _crosshair_mode else Input.MOUSE_MODE_VISIBLE)
 				if _crosshair_dot != null:
@@ -435,8 +438,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				_mouse_turn = 0.0
 				_head_yaw = 0.0
 				_head_pitch = V2_PITCH if use_cockpit_v2 else -0.06
-				_show_toast(("MOUSE STEERING" if assisted_piloting else "CROSSHAIR LOOK MODE") if _crosshair_mode else "FREE CURSOR MODE (RMB LOOK / DRIVE)")
+				_show_toast(("MOUSE STEERING" if assisted_piloting else "CROSSHAIR LOOK MODE") if _crosshair_mode else "FREE CURSOR MODE (HOLD RMB TO DRIVE)")
 			KEY_ESCAPE:
+				if assisted_piloting and _rmb_looking:
+					_set_right_mouse(false)
 				if _focus_mode != "cockpit":
 					_focus_mode = "cockpit"
 				elif _crosshair_mode:
@@ -492,7 +497,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if mb.pressed and mb.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 			_update_cockpit_raycast(mb.position)
 		if mb.button_index == MOUSE_BUTTON_RIGHT:
-			_rmb_looking = mb.pressed
+			_set_right_mouse(mb.pressed)
 		elif mb.button_index == MOUSE_BUTTON_LEFT:
 			if mb.pressed:
 				if _hovered != null:
@@ -525,7 +530,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			if _drag_accum > 24.0:
 				_drag_accum = 0.0
 				_play_control_sfx("knob")
-		elif assisted_piloting and _focus_mode == "cockpit" and ((_crosshair_mode and not _rmb_looking) or (_rmb_looking and not _crosshair_mode and (Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_S)))):
+		elif assisted_piloting and _focus_mode == "cockpit" and (_crosshair_mode or _rmb_looking):
 			_mouse_turn = clampf(_mouse_turn - mm.relative.x * .0032, -.65, .65)
 			_aim_pitch = clampf(_aim_pitch - mm.relative.y * .0028, -MAX_ASSIST_PITCH, MAX_ASSIST_PITCH)
 			_head_yaw = 0.0
@@ -535,6 +540,33 @@ func _unhandled_input(event: InputEvent) -> void:
 				_focus_mode = "cockpit"
 			_head_yaw = clampf(_head_yaw - mm.relative.x * 0.0032, deg_to_rad(-72.0), deg_to_rad(72.0))
 			_head_pitch = clampf(_head_pitch - mm.relative.y * 0.0028, deg_to_rad(-44.0), deg_to_rad(42.0))
+
+
+# Hold RMB to engage forward propulsion and capture the mouse; release for
+# automatic braking and immediate access to the physical cockpit switches.
+func _set_right_mouse(pressed: bool) -> void:
+	if pressed == _rmb_looking:
+		return
+	_rmb_looking = pressed
+	if not assisted_piloting:
+		return
+	if pressed:
+		_rmb_cursor_pos = get_viewport().get_mouse_position()
+		_dragging_ctrl = null
+		_focus_mode = "cockpit"
+		_head_yaw = 0.0
+		_head_pitch = V2_PITCH if use_cockpit_v2 else -0.06
+		Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
+	else:
+		_mouse_turn = 0.0
+		if not _crosshair_mode:
+			Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+			Input.warp_mouse(_rmb_cursor_pos)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT and _rmb_looking:
+		_set_right_mouse(false)
 
 
 func _physics_process(delta: float) -> void:
@@ -565,6 +597,8 @@ func _reset_assist() -> void:
 
 
 func _set_assisted_piloting(enabled: bool) -> void:
+	if _rmb_looking:
+		_set_right_mouse(false)
 	assisted_piloting = enabled
 	state.trigger_all_stop()
 	_reset_assist()
@@ -604,6 +638,8 @@ func _update_driving_inputs(delta: float) -> void:
 
 func _update_assisted_inputs(delta: float) -> void:
 	var forward := float(Input.is_key_pressed(KEY_W)) - float(Input.is_key_pressed(KEY_S))
+	if _rmb_looking and not Input.is_key_pressed(KEY_S):
+		forward = 1.0
 	var turn := float(Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT)) - float(Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT))
 	var vertical := float(Input.is_key_pressed(KEY_E)) - float(Input.is_key_pressed(KEY_Q))
 	var tilt := float(Input.is_key_pressed(KEY_UP)) - float(Input.is_key_pressed(KEY_DOWN))
@@ -615,7 +651,7 @@ func _apply_assisted_inputs(delta: float, forward: float, turn: float, vertical:
 	_lever_pulse = maxf(0, _lever_pulse - delta)
 	var lever_id := _dragging_ctrl.control_id if is_instance_valid(_dragging_ctrl) else (_lever_pulse_id if _lever_pulse > 0 else "")
 	if _stop_latch:
-		if is_zero_approx(forward) and is_zero_approx(vertical) and is_zero_approx(turn):
+		if is_zero_approx(forward) and is_zero_approx(vertical) and is_zero_approx(turn) and not _rmb_looking:
 			_stop_latch = false
 		forward = 0
 		vertical = 0
@@ -740,7 +776,16 @@ func _update_underwater_physics(delta: float) -> void:
 	var desired_horiz := Vector3.ZERO
 	if prop_ok and _launch_timer <= 0.25:
 		var surf_mult: float = 0.78 if _is_surfaced else 1.0
-		desired_horiz += fwd_dir * (state.throttle_lever * max_forward_speed * speed_mult * surf_mult * (cos(_aim_pitch) if assisted_piloting and not _is_surfaced and absf(_direct_vertical) < .01 else 1.0))
+		var surge := state.throttle_lever * max_forward_speed * speed_mult * surf_mult
+		if assisted_piloting and not _is_surfaced and absf(_direct_vertical) < .01:
+			var pitch_vertical := absf(sin(_aim_pitch) * surge)
+			if pitch_vertical > .001:
+				# Reduce both components together when the vertical speed limit
+				# is reached, preserving the direction the pilot is pointing.
+				var available := absf(_vertical_command) * max_vertical_speed * minf(speed_mult, 1.0)
+				surge *= minf(1.0, available / pitch_vertical)
+			surge *= cos(_aim_pitch)
+		desired_horiz += fwd_dir * surge
 		desired_horiz += right_dir * (state.steer_strafe * max_forward_speed * 0.55 * speed_mult * surf_mult)
 
 	var drag: float = 3.2 if state.brake_hold else 1.65
@@ -1005,6 +1050,9 @@ func _update_pilot_camera(delta: float) -> void:
 
 
 func _update_cockpit_raycast(point := get_viewport().get_mouse_position()) -> void:
+	if assisted_piloting and _rmb_looking:
+		_set_hovered(null)
+		return
 	if _dragging_ctrl != null:
 		_set_hovered(_dragging_ctrl)
 		return
@@ -1229,7 +1277,7 @@ func _build_hud() -> void:
 func _update_hint_text() -> void:
 	if _hints_label == null:
 		return
-	_hints_label.text = ("W/S Move • A/D Turn • Q/E Dive/Rise • Tab Mouse Steer • RMB Look/Steer • V Focus • F8 Manual • H Hide" if assisted_piloting else "W/S Throttle • A/D Turn • Q/E Ballast • Tab Aim • RMB Look • V Focus • F8 Assist • H Hide")
+	_hints_label.text = ("Hold RMB + Mouse to Drive • W/S Move • A/D Turn • Q/E Dive/Rise • V Focus • F8 Manual • H Hide" if assisted_piloting else "W/S Throttle • A/D Turn • Q/E Ballast • Tab Aim • RMB Look • V Focus • F8 Assist • H Hide")
 
 
 func _make_panel() -> PanelContainer:

@@ -26,6 +26,7 @@ var _boulder_mesh: ArrayMesh
 var _spire_mesh: ArrayMesh
 var _kelp_mesh: ArrayMesh
 var _plume_texture: Texture2D
+var _reefs := preload("res://scripts/world/reef_scatter.gd").new()
 
 # Key: Vector2i(cx, cz) -> {node: Node3D, lod: int, body: StaticBody3D, col_shape: CollisionShape3D}
 var _chunks: Dictionary = {}
@@ -61,6 +62,7 @@ func set_collision_enabled(enabled: bool) -> void:
 
 
 func set_sun_state(sun_dir: Vector3, sun_col: Color, energy: float) -> void:
+	_reefs.set_sun_state(sun_dir, sun_col, energy)
 	if _terrain_material == null:
 		return
 	_terrain_material.set_shader_parameter("sun_direction", sun_dir.normalized())
@@ -190,6 +192,7 @@ func _spawn_or_replace_chunk(coord: Vector2i, lod: int) -> void:
 		body.add_child(col_shape)
 
 		_populate_chunk_scatter(chunk_root, coord, world_x0, world_z0)
+		_reefs.populate(chunk_root, terrain_math, coord, CHUNK_SIZE)
 	else:
 		var mi_mid := MeshInstance3D.new()
 		mi_mid.mesh = terrain_mesh
@@ -394,6 +397,7 @@ func _add_multimesh_batch(
 
 
 func _create_shared_resources() -> void:
+	_reefs.setup()
 	# Triplanar PBR seafloor shader material
 	var shader := load("res://shaders/seafloor_terrain.gdshader") as Shader
 	_terrain_material = ShaderMaterial.new()
