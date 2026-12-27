@@ -15,6 +15,7 @@ var _sweep_angle: float = 0.0
 var _ping_ring: float = -0.2
 var _blips: Array[Dictionary] = [] # {world_pos: Vector3, strength: float, is_poi: float}
 var _ray_accum: float = 0.0
+var _burst_pending := false
 
 
 func setup(sub_state: SubmarineState, mat: ShaderMaterial, carrier: Node3D) -> void:
@@ -26,10 +27,10 @@ func setup(sub_state: SubmarineState, mat: ShaderMaterial, carrier: Node3D) -> v
 
 func _on_ping_requested() -> void:
 	_ping_ring = 0.01
-	_perform_active_burst_scan()
+	_burst_pending = true
 
 
-func _process(delta: float) -> void:
+func _physics_process(delta: float) -> void:
 	if state == null or sonar_material == null or sub_body == null:
 		return
 
@@ -39,7 +40,13 @@ func _process(delta: float) -> void:
 	sonar_material.set_shader_parameter("sonar_gain", state.sonar_gain)
 
 	if not powered:
+		_burst_pending = false
 		return
+
+	# Physics space can be locked during mouse and keyboard callbacks.
+	if _burst_pending:
+		_burst_pending = false
+		_perform_active_burst_scan()
 
 	# Advance rotating sweep in Active Auto mode
 	if state.sonar_mode == 2:

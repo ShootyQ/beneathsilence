@@ -22,7 +22,7 @@ var _snap_flash: float = 0.0
 var _rec_blink: float = 0.0
 
 
-func setup(sub_state: SubmarineState, mat: ShaderMaterial, mount_parent: Node3D) -> void:
+func setup(sub_state: SubmarineState, mat: ShaderMaterial, mount_parent: Node3D, exclude_layers: int = 0) -> void:
 	state = sub_state
 	crt_material = mat
 
@@ -36,6 +36,7 @@ func setup(sub_state: SubmarineState, mat: ShaderMaterial, mount_parent: Node3D)
 	_viewport = SubViewport.new()
 	_viewport.name = "CrtSubViewport"
 	_viewport.size = VIEWPORT_SIZE
+	_viewport.gui_disable_input = true
 	_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 	_viewport.msaa_3d = Viewport.MSAA_DISABLED
 	_viewport.use_debanding = false
@@ -46,11 +47,14 @@ func setup(sub_state: SubmarineState, mat: ShaderMaterial, mount_parent: Node3D)
 	for i in range(4):
 		var cam := Camera3D.new()
 		cam.name = "CrtCam%d" % i
+		# Never sample this viewport's own monitor in an exterior feed.
+		cam.cull_mask &= ~exclude_layers
 		cam.fov = fovs[i]
 		cam.near = 0.15
 		cam.far = 360.0
 		cam.current = (i == state.active_camera)
 		_viewport.add_child(cam)
+		cam.global_transform = _mounts[i].global_transform
 		_cameras.append(cam)
 
 	_build_crt_overlay()

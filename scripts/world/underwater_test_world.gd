@@ -20,9 +20,9 @@ var _noise_ridge := FastNoiseLite.new()
 
 
 func _ready() -> void:
-	# Laptop-friendly crisp scaling consistent with Ocean showcase
+	# Render at native window resolution, even after returning from the surface.
 	var vp := get_viewport()
-	vp.scaling_3d_scale = 0.85
+	vp.scaling_3d_scale = 1.0
 	vp.msaa_3d = Viewport.MSAA_DISABLED
 	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
 

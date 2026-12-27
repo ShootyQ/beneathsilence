@@ -41,6 +41,7 @@ var _head_pitch: float = -0.06
 var _focus_mode: String = "cockpit" # "cockpit", "crt", "sonar", "overhead"
 
 # Raycast interaction state
+var _targets: Array[CollisionShape3D] = []
 var _hovered: CockpitInteractable
 var _dragging_ctrl: CockpitInteractable
 var _drag_accum: float = 0.0
@@ -50,6 +51,7 @@ var _yaw_vel: float = 0.0
 var _target_hold_y: float = -28.0
 var _alarm_timer: float = 0.0
 var _toast_timer: float = 0.0
+var _startup_frames := 0
 
 # Lightweight diegetic HUD (tooltip + toast + crosshair + mini controls bar)
 var _hud_layer: CanvasLayer
@@ -84,6 +86,9 @@ func _ready() -> void:
 	_cockpit.name = "Cockpit07"
 	add_child(_cockpit)
 	_cockpit.build(state, _toggle_or_set_focus)
+	for shape in _cockpit.find_children("*", "CollisionShape3D", true, false):
+		if shape.get_parent() is CockpitInteractable and shape.shape is BoxShape3D:
+			_targets.append(shape)
 
 	# Pilot first-person eye camera inside the cockpit
 	_pilot_cam = Camera3D.new()
@@ -101,7 +106,7 @@ func _ready() -> void:
 	_crt_rig = CrtCameraRig.new()
 	_crt_rig.name = "CrtCameraRig"
 	add_child(_crt_rig)
-	_crt_rig.setup(state, _cockpit.crt_material, self)
+	_crt_rig.setup(state, _cockpit.crt_material, self, CockpitBuilder.Lighting.INTERIOR if use_cockpit_v2 else 0)
 
 	# Live 3D active/passive sonar scanner
 	_sonar = SonarSystem.new()
@@ -118,7 +123,11 @@ func _ready() -> void:
 
 	_target_hold_y = global_position.y
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
-	_show_toast("COCKPIT 07 ONLINE — CLICK ANY SWITCH, OR PRESS TAB FOR CROSSHAIR LOOK")
+	print_verbose("Cockpit: %d interaction targets" % _targets.size())
+	if OS.is_debug_build():
+		print("Cockpit ready | ", Engine.get_version_info().string, " | ", RenderingServer.get_current_rendering_method(), " | ", get_window().size)
+	_status_label.text = "Starting instruments…"
+	_show_toast("W to move  •  Right-drag to look  •  Click a switch")
 
 
 func _setup_audio() -> void:
@@ -198,6 +207,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		if not ke.pressed or ke.echo:
 			return
 		match ke.keycode:
+			KEY_F11:
+				var window := get_window()
+				if not window.is_embedded():
+					window.mode = Window.MODE_MAXIMIZED if window.mode == Window.MODE_FULLSCREEN else Window.MODE_FULLSCREEN
 			KEY_TAB:
 				_crosshair_mode = not _crosshair_mode
 				Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED if _crosshair_mode else Input.MOUSE_MODE_VISIBLE)
@@ -257,6 +270,8 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	elif event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
+		if mb.pressed and mb.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+			_update_cockpit_raycast(mb.position)
 		if mb.button_index == MOUSE_BUTTON_RIGHT:
 			_rmb_looking = mb.pressed
 		elif mb.button_index == MOUSE_BUTTON_LEFT:
@@ -306,6 +321,10 @@ func _process(delta: float) -> void:
 	_update_pilot_camera(delta)
 	_update_cockpit_raycast()
 	_update_audio_and_hud(delta)
+	if OS.is_debug_build() and _startup_frames < 60:
+		_startup_frames += 1
+		if _startup_frames == 1 or _startup_frames == 60:
+			print("Cockpit frame ", _startup_frames, " | physics ", Engine.get_physics_frames(), " | drawn ", Engine.get_frames_drawn(), " | ", _status_label.text)
 
 
 func _update_driving_inputs(delta: float) -> void:
@@ -492,29 +511,34 @@ func _update_pilot_camera(delta: float) -> void:
 	_pilot_cam.fov = lerpf(_pilot_cam.fov, target_fov, t)
 
 
-func _update_cockpit_raycast() -> void:
+func _update_cockpit_raycast(point := get_viewport().get_mouse_position()) -> void:
 	if _dragging_ctrl != null:
 		_set_hovered(_dragging_ctrl)
 		return
-
-	var screen_pt: Vector2
 	if _crosshair_mode:
-		screen_pt = get_viewport().get_visible_rect().size * 0.5
-	else:
-		screen_pt = get_viewport().get_mouse_position()
+		point = get_viewport().get_visible_rect().get_center()
+	_set_hovered(_control_at(point))
 
-	var ray_orig: Vector3 = _pilot_cam.project_ray_origin(screen_pt)
-	var ray_dir: Vector3 = _pilot_cam.project_ray_normal(screen_pt)
-	var query := PhysicsRayQueryParameters3D.create(ray_orig, ray_orig + ray_dir * 3.0)
-	query.collision_mask = CockpitBuilder.INTERACT_LAYER
-	query.collide_with_areas = true
-	query.collide_with_bodies = false
 
-	var hit: Dictionary = get_world_3d().direct_space_state.intersect_ray(query)
-	if not hit.is_empty() and hit["collider"] is CockpitInteractable:
-		_set_hovered(hit["collider"] as CockpitInteractable)
-	else:
-		_set_hovered(null)
+# Test the existing boxes in their own coordinates. This works during input
+# dispatch even when the physics space is locked or the helm has just moved.
+func _control_at(point: Vector2) -> CockpitInteractable:
+	var origin := _pilot_cam.project_ray_origin(point)
+	var end := origin + _pilot_cam.project_ray_normal(point) * 3.0
+	var closest := 9.0
+	var selected: CockpitInteractable
+	for target in _targets:
+		if target.disabled or not target.is_visible_in_tree():
+			continue
+		var size := (target.shape as BoxShape3D).size
+		var local := target.global_transform.affine_inverse()
+		var hit: Variant = AABB(-size * 0.5, size).intersects_segment(local * origin, local * end)
+		if hit != null:
+			var distance := origin.distance_squared_to(target.to_global(hit))
+			if distance < closest:
+				closest = distance
+				selected = target.get_parent() as CockpitInteractable
+	return selected
 
 
 func _set_hovered(ctrl: CockpitInteractable) -> void:
@@ -609,6 +633,7 @@ func _build_hud() -> void:
 	sm.add_child(_status_label)
 
 	var surf_btn := Button.new()
+	surf_btn.focus_mode = Control.FOCUS_NONE
 	surf_btn.text = "Surface Ship [F9]"
 	surf_btn.add_theme_font_size_override("font_size", 12)
 	surf_btn.pressed.connect(func():
@@ -681,10 +706,15 @@ func _build_hud() -> void:
 	_hints_panel.add_child(hm)
 	var hlbl := Label.new()
 	hlbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hlbl.text = "W/S Throttle • A/D Turn • Q/E Dive/Rise • RMB Look • Tab Crosshair • V Focus Screens • 1-4 Cams • M Mode • F Snap • P Ping • L Lights • H Hide"
+	hlbl.text = "W/S Throttle • A/D Turn • Q/E Dive/Rise • RMB Look • Tab Aim • V Focus • 1-4 Cams • P Ping • L Floods • N Cabin • F11 Fullscreen • H Hide"
 	hlbl.add_theme_font_size_override("font_size", 11)
 	hlbl.add_theme_color_override("font_color", Color(0.68, 0.80, 0.84))
 	hm.add_child(hlbl)
+
+	# Text and decorative margins must pass mouse events to the cockpit.
+	for child in root.find_children("*", "Control", true, false):
+		if child != surf_btn:
+			child.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 
 func _make_panel() -> PanelContainer:
