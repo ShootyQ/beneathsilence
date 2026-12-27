@@ -63,6 +63,8 @@ func set_collision_enabled(enabled: bool) -> void:
 
 func set_sun_state(sun_dir: Vector3, sun_col: Color, energy: float) -> void:
 	_reefs.set_sun_state(sun_dir, sun_col, energy)
+	if _kelp_material != null:
+		_kelp_material.set_shader_parameter("marine_daylight", OceanLightingProfile.daylight(sun_dir, energy))
 	if _terrain_material == null:
 		return
 	_terrain_material.set_shader_parameter("sun_direction", sun_dir.normalized())

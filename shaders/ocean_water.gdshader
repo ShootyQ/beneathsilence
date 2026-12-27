@@ -6,11 +6,13 @@ uniform float ocean_time = 0.0;
 uniform float wave_height_scale : hint_range(0.0, 2.5) = 1.0;
 uniform float wave_choppiness : hint_range(0.0, 1.6) = 1.0;
 
-// Optical water palette (North Atlantic / deep oceanographic tones)
+// Optical water palette for clear sunlit shelves, storms, and deep blue water.
 uniform vec3 deep_water_color : source_color = vec3(0.006, 0.024, 0.048);
 uniform vec3 shallow_water_color : source_color = vec3(0.025, 0.135, 0.165);
 uniform vec3 sss_color : source_color = vec3(0.03, 0.34, 0.32);
-uniform vec3 absorption_coeff = vec3(0.42, 0.14, 0.065);
+uniform vec3 absorption_coeff = vec3(0.075, 0.035, 0.026);
+uniform float water_clarity : hint_range(0.0, 1.0) = 1.0;
+uniform float marine_daylight : hint_range(0.0, 1.0) = 1.0;
 uniform vec3 foam_color : source_color = vec3(0.88, 0.93, 0.96);
 
 // Surface micro-ripples & foam textures (seamless NoiseTexture2D assigned by OceanSystem)
@@ -146,7 +148,11 @@ float linearize_depth(float raw_depth, vec2 screen_uv, mat4 inv_proj) {
 	if (raw_depth <= 0.00001) {
 		return 1000.0;
 	}
+	#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+	vec3 ndc = vec3(screen_uv, raw_depth) * 2.0 - 1.0;
+#else
 	vec3 ndc = vec3(screen_uv * 2.0 - 1.0, raw_depth);
+#endif
 	vec4 view = inv_proj * vec4(ndc, 1.0);
 	view.xyz /= view.w;
 	return -view.z;
@@ -291,9 +297,10 @@ void fragment() {
 		float snell_rim = smoothstep(0.38, 0.56, cos_theta) * (1.0 - smoothstep(0.62, 0.84, cos_theta));
 
 		vec3 sun_dir = normalize(sun_direction);
-		float sun_above = smoothstep(-0.08, 0.16, sun_dir.y);
+		float sun_above = marine_daylight * smoothstep(-0.08, 0.16, sun_dir.y);
 		// Refract sun vector into water (Snell's law, eta = 0.75) so looking toward the sun from below aligns cleanly
-		vec3 refracted_to_sun = normalize(vec3(sun_dir.x * 0.75, max(sun_dir.y, 0.20), sun_dir.z * 0.75));
+		vec2 refr_xz = sun_dir.xz * 0.75;
+		vec3 refracted_to_sun = vec3(refr_xz.x, sqrt(max(0.0, 1.0 - dot(refr_xz, refr_xz))), refr_xz.y);
 		// Wave normal distorts the refracted sun rays into shimmering underwater sun-ribbons
 		vec3 disturbed_ray = normalize(ray_up + vec3(total_slope.x, 0.0, total_slope.y) * 0.65);
 		float sun_align = clamp(dot(disturbed_ray, refracted_to_sun), 0.0, 1.0);
@@ -302,16 +309,16 @@ void fragment() {
 
 		// Depth absorption dims the overhead window naturally as the sub sinks past 50-110 m
 		float cam_depth = max(0.0, v_world_pos.y - CAMERA_POSITION_WORLD.y);
-		float depth_atten = exp(-cam_depth * 0.017);
+		float depth_atten = exp(-cam_depth * mix(0.042, 0.020, water_clarity)) * (1.0 - smoothstep(80.0, 220.0, cam_depth));
 
-		vec3 sky_day = mix(vec3(0.16, 0.56, 0.66), vec3(0.54, 0.88, 0.94), clamp(sun_energy * 0.52, 0.0, 1.0));
-		vec3 sky_window = mix(vec3(0.04, 0.16, 0.22), sky_day, sun_above);
-		vec3 tir_col = deep_water_color * mix(0.65, 1.15, depth_atten);
+		vec3 sky_day = mix(vec3(0.27, 0.65, 0.70), vec3(0.72, 0.90, 0.88), water_clarity);
+		vec3 sky_window = mix(vec3(0.006, 0.023, 0.042), sky_day, sun_above);
+		vec3 tir_col = mix(vec3(0.004, 0.014, 0.027), shallow_water_color * 0.58, marine_daylight * water_clarity) * mix(0.50, 1.0, depth_atten);
 		vec3 sun_glare = mix(vec3(0.45, 0.92, 0.96), sun_color, 0.68) * (sun_disc + sun_halo) * sun_above * max(sun_energy * 0.65, 0.25);
 
 		// Subtle sparkling foam/crest glow visible from underneath
 		float crest_glow = smoothstep(0.15, 0.95, v_wave_height) * 0.14 * sun_above * snell;
-		vec3 under_col = (mix(tir_col, sky_window, snell) + sun_glare * (0.28 + 0.72 * snell) + sky_day * (snell_rim * 0.18 + crest_glow)) * depth_atten;
+		vec3 under_col = (mix(tir_col, sky_window, snell) + sun_glare * (0.28 + 0.72 * snell) + sky_day * sun_above * (snell_rim * 0.20 + crest_glow)) * depth_atten;
 
 		ALBEDO = tir_col * depth_atten;
 		EMISSION = under_col;
@@ -333,7 +340,8 @@ void fragment() {
 		float thickness = thickness_center;
 
 		// Only pay for screen refraction where water is shallow enough that underwater objects are visible!
-		if (thickness_center < 28.0 && dist < 240.0) {
+		float refract_limit = mix(24.0, 55.0, water_clarity);
+		if (thickness_center < refract_limit && dist < 240.0) {
 			vec2 refract_uv = clamp(
 				SCREEN_UV + total_slope * refraction_strength / max(water_depth * 0.06, 1.0),
 				vec2(0.001),
@@ -345,10 +353,11 @@ void fragment() {
 			vec2 final_uv = (scene_depth_ref >= water_depth) ? refract_uv : SCREEN_UV;
 			thickness = (scene_depth_ref >= water_depth) ? clamp(scene_depth_ref - water_depth, 0.0, 120.0) : thickness_center;
 			transmittance = exp(-thickness * absorption_coeff);
-			refracted_bg = textureLod(screen_texture, final_uv, 0.0).rgb;
+			float refract_fade = (1.0 - smoothstep(refract_limit - 12.0, refract_limit, thickness_center)) * (1.0 - smoothstep(160.0, 240.0, dist));
+			refracted_bg = textureLod(screen_texture, final_uv, 0.0).rgb * refract_fade;
 		}
 
-		float shallow_t = exp(-thickness * 0.11);
+		float shallow_t = exp(-thickness * mix(0.13, 0.039, water_clarity));
 
 		// ---- Physically-Based Fresnel (Seawater F0 = 0.02) ----
 		vec3 world_view = normalize(CAMERA_POSITION_WORLD - v_world_pos);
@@ -357,7 +366,7 @@ void fragment() {
 
 		// ---- Subsurface Scattering (Backlit Emerald-Teal Wave Crests) ----
 		vec3 sun_dir = normalize(sun_direction);
-		float sun_above = smoothstep(-0.05, 0.15, sun_dir.y);
+		float sun_above = marine_daylight * smoothstep(-0.05, 0.15, sun_dir.y);
 		float crest_factor = smoothstep(-0.1, 1.35 * max(wave_height_scale, 0.25), v_wave_height);
 		vec3 scatter_dir = normalize(sun_dir + world_normal * 0.55);
 		float back_scatter = pow(clamp(dot(world_view, -scatter_dir), 0.0, 1.0), 3.5);

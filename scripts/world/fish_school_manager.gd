@@ -528,6 +528,14 @@ func _build_species_batches() -> void:
 		})
 
 
+func set_daylight(value: float) -> void:
+	for batch in _batches:
+		var instance: MultiMeshInstance3D = batch["mmi"]
+		var material := instance.material_override as ShaderMaterial
+		if material != null:
+			material.set_shader_parameter("marine_daylight", clampf(value, 0.0, 1.0))
+
+
 func _extract_mesh_from_glb(path: String) -> Mesh:
 	var packed := load(path) as PackedScene
 	if packed == null:

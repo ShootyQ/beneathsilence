@@ -121,6 +121,15 @@ func set_water_palette(deep_col: Color, shallow_col: Color, sss_col: Color, roug
 	_material.set_shader_parameter("base_roughness", roughness_val)
 
 
+func set_water_optics(clarity: float, daylight: float) -> void:
+	if _material == null:
+		return
+	var clear := clampf(clarity, 0.0, 1.0)
+	_material.set_shader_parameter("water_clarity", clear)
+	_material.set_shader_parameter("marine_daylight", clampf(daylight, 0.0, 1.0))
+	_material.set_shader_parameter("absorption_coeff", Vector3(0.32, 0.15, 0.10).lerp(Vector3(0.075, 0.035, 0.026), clear))
+
+
 func apply_sea_state(preset: String) -> void:
 	match preset:
 		"calm":

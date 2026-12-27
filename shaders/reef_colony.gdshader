@@ -10,10 +10,12 @@ uniform float sun_energy = 1.6;
 uniform float sway_strength = 0.0;
 varying vec3 world_pos;
 varying vec3 world_normal;
+varying float colony_height;
 
 void vertex() {
 	// Only the flexible golden fronds sway, and their base remains fixed.
 	vec3 center = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+	colony_height = VERTEX.y;
 	float t = clamp(VERTEX.y / 2.1, 0.0, 1.0);
 	float phase = center.x * 0.42 + center.z * 0.25 + TIME * 1.15;
 	VERTEX.x += sin(phase + VERTEX.y) * t * t * sway_strength;
@@ -23,21 +25,30 @@ void vertex() {
 }
 
 void fragment() {
-	ALBEDO = COLOR.rgb;
+	vec3 base = COLOR.rgb;
+	float luma = dot(base, vec3(0.30, 0.59, 0.11));
+	ALBEDO = clamp(mix(vec3(luma), base, 1.13), vec3(0.0), vec3(1.0));
+	// Gentle local occlusion at the colony base anchors it into the sand.
+	AO = mix(0.74, 1.0, smoothstep(0.0, 0.38, colony_height));
+	AO_LIGHT_AFFECT = 0.25;
 	ROUGHNESS = 0.85;
 	SPECULAR = 0.25;
 	float depth = max(0.0, -world_pos.y);
-	float shallow = 1.0 - smoothstep(3.0, 44.0, depth);
+	float shallow = 1.0 - smoothstep(3.0, 53.0, depth);
 	vec3 s = normalize(sun_direction);
 	float sunlit = smoothstep(-0.01, 0.20, s.y) * clamp(sun_energy * 0.68, 0.0, 1.25);
-	vec3 refr = normalize(vec3(s.x * 0.75, max(s.y, 0.45), s.z * 0.75));
+	vec2 refr_xz = s.xz * 0.75;
+	vec3 refr = vec3(refr_xz.x, sqrt(max(0.0, 1.0 - dot(refr_xz, refr_xz))), refr_xz.y);
 	vec2 projection = world_pos.xz + refr.xz / max(refr.y, 0.35) * min(depth, 36.0);
-	float a = texture(caustics_tex, projection * 0.16 + vec2(TIME * 0.034, TIME * 0.019)).r;
-	float b = texture(caustics_tex, projection * 0.23 + vec2(-TIME * 0.026, TIME * 0.031)).r;
+	float a = texture(caustics_tex, projection * 0.115 + vec2(TIME * 0.034, TIME * 0.019)).r;
+	float b = texture(caustics_tex, projection * 0.178 + vec2(-TIME * 0.026, TIME * 0.031)).r;
 	float net = clamp(min(a, b) * 1.8 + a * b * 1.2, 0.0, 1.0);
 	float up = mix(0.22, 1.0, max(0.0, dot(normalize(world_normal), s)));
 	float strength = shallow * sunlit * net * up;
 	// Keep ambient color modest and allow the normal cockpit floodlights to
 	// reveal the full colors; no glowing coral at night.
-	EMISSION = (ALBEDO * 0.50 + vec3(0.07, 0.13, 0.12)) * sun_color * strength * 0.46;
+	// Colored diffuse return is a modest stand-in for bounced sunlight; it
+	// disappears at night, and the caustic bands match the neighboring sand.
+	EMISSION = ALBEDO * vec3(1.0, 0.95, 0.85) * shallow * sunlit * 0.075
+		+ (ALBEDO * 0.70 + vec3(0.09, 0.13, 0.10)) * sun_color * strength * 0.58;
 }

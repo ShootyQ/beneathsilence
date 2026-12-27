@@ -21,8 +21,8 @@ uniform float normal_strength : hint_range(0.0, 2.0) = 0.92;
 uniform vec3 sun_direction = vec3(0.45, 0.42, -0.78);
 uniform vec3 sun_color : source_color = vec3(0.82, 0.95, 1.0);
 uniform float sun_energy = 1.4;
-uniform float caustics_strength : hint_range(0.0, 2.5) = 0.95;
-uniform float caustics_max_depth = 42.0;
+uniform float caustics_strength : hint_range(0.0, 2.5) = 1.30;
+uniform float caustics_max_depth = 53.0;
 
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
@@ -88,7 +88,14 @@ void fragment() {
 
 	// Subtle cool abyssal shift at deep trench & plain depths
 	float depth_m = max(0.0, -v_world_pos.y);
-	float abyss_t = clamp(max(v_biome_color.b, smoothstep(55.0, 220.0, depth_m)), 0.0, 1.0);
+	// Warm calcium-rich shelf sand. Reuse the original ripple texture and
+	// luminance detail instead of bleaching deep silt and volcanic terrain.
+	float shelf = 1.0 - smoothstep(32.0, 66.0, depth_m);
+	float ripple_tone = clamp(dot(sand_col, vec3(0.30, 0.59, 0.11)) / 0.125, 0.60, 1.35);
+	vec3 pale_sand = vec3(0.67, 0.57, 0.43) * ripple_tone;
+	sand_col = mix(sand_col, pale_sand, shelf * 0.91);
+	rock_mask *= mix(1.0, 0.78, shelf * (1.0 - smoothstep(0.08, 0.32, slope)));
+	float abyss_t = clamp(max(v_biome_color.b * smoothstep(48.0, 120.0, depth_m), smoothstep(55.0, 220.0, depth_m)), 0.0, 1.0);
 	vec3 base_albedo = mix(sand_col, rock_col, rock_mask);
 	vec3 deep_tint = vec3(0.42, 0.52, 0.58);
 	base_albedo = mix(base_albedo, base_albedo * deep_tint, abyss_t * 0.65);
@@ -116,24 +123,25 @@ void fragment() {
 	vec3 s_dir = normalize(sun_direction);
 	float sun_above = smoothstep(-0.04, 0.20, s_dir.y);
 	float depth_fade = 1.0 - smoothstep(3.0, caustics_max_depth, depth_m);
-	vec3 refr_sun = normalize(vec3(s_dir.x * 0.75, max(s_dir.y, 0.24), s_dir.z * 0.75));
+	vec2 refr_xz = s_dir.xz * 0.75;
+	vec3 refr_sun = vec3(refr_xz.x, sqrt(max(0.0, 1.0 - dot(refr_xz, refr_xz))), refr_xz.y);
 	float sun_face = smoothstep(0.08, 0.78, dot(wn, refr_sun));
 	float caust_vis = sun_above * depth_fade * sun_face * detail_fade * caustics_strength * clamp(sun_energy * 0.68, 0.0, 1.45);
 
 	if (caust_vis > 0.005) {
 		// Project world XZ onto the surface along the refracted sunlight angle so caustics slant realistically!
 		vec2 proj_xz = v_world_pos.xz + (refr_sun.xz / max(refr_sun.y, 0.35)) * min(depth_m, 36.0);
-		vec2 c_uv1 = proj_xz * 0.064 + vec2(TIME * 0.025, TIME * 0.018);
-		vec2 c_uv2 = proj_xz * 0.092 + vec2(-TIME * 0.020, TIME * 0.029);
+		vec2 c_uv1 = proj_xz * 0.115 + vec2(TIME * 0.034, TIME * 0.019);
+		vec2 c_uv2 = proj_xz * 0.178 + vec2(-TIME * 0.026, TIME * 0.031);
 		float c1 = texture(caustics_tex, c_uv1).r;
 		float c2 = texture(caustics_tex, c_uv2).r;
-		float caustic_net = clamp(min(c1, c2) * 2.0 + (c1 * c2) * 1.55, 0.0, 1.0);
+		float caustic_net = clamp(min(c1, c2) * 1.8 + (c1 * c2) * 1.2, 0.0, 1.0);
 		// Shift from warm golden-cyan right under the surface -> crisp marine turquoise deeper down
 		float warm_shallow = 1.0 - smoothstep(4.0, 22.0, depth_m);
-		vec3 caust_tint = mix(vec3(0.24, 0.78, 0.88), sun_color * vec3(0.86, 0.98, 1.0), 0.38 + warm_shallow * 0.42);
+		vec3 caust_tint = mix(vec3(0.48, 0.88, 0.84), sun_color * vec3(1.0, 0.97, 0.82), 0.45 + warm_shallow * 0.42);
 		// Gentle ambient sky-bounce fill makes curved hills glow softly in shallow sunlit water
 		vec3 water_bounce = caust_tint * (0.045 * sun_face * depth_fade * sun_above * clamp(sun_energy * 0.55, 0.0, 1.0));
-		EMISSION = caust_tint * caustic_net * caust_vis * 0.78 + water_bounce;
+		EMISSION = caust_tint * caustic_net * caust_vis * 0.66 + water_bounce;
 	} else {
 		EMISSION = vec3(0.0);
 	}

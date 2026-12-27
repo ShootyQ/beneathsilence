@@ -9,11 +9,14 @@ render_mode cull_disabled, depth_draw_opaque;
 uniform sampler2D albedo_tex : source_color, filter_linear_mipmap, repeat_disable;
 uniform float rim_iridescence : hint_range(0.0, 1.0) = 0.22;
 uniform float color_vibrancy : hint_range(0.5, 1.8) = 1.15;
+uniform float marine_daylight = 1.0;
 
 varying float v_tint;
 varying float v_spine;
+varying float v_depth;
 
 void vertex() {
+	v_depth = max(0.0, -(MODEL_MATRIX * vec4(VERTEX, 1.0)).y);
 	float phase = INSTANCE_CUSTOM.x;
 	float spd = (INSTANCE_CUSTOM.y > 0.01) ? INSTANCE_CUSTOM.y : 7.5;
 	float amp = (INSTANCE_CUSTOM.z > 0.01) ? INSTANCE_CUSTOM.z : 1.0;
@@ -52,5 +55,5 @@ void fragment() {
 	METALLIC = 0.08;
 	SPECULAR = 0.65;
 	// Tiny sheen so bright coral colors stay crisp through murky blue water without glowing in the dark
-	EMISSION = vibrant * (0.055 + fres * rim_iridescence * 0.25);
+	EMISSION = vibrant * (0.055 + fres * rim_iridescence * 0.25) * marine_daylight * (1.0 - smoothstep(30.0, 80.0, v_depth));
 }

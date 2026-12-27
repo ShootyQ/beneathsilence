@@ -27,8 +27,8 @@ func _build_shafts_mesh() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 9041
 
-	# 14 crossed volumetric sun-shaft columns distributed in concentric rings around the sub
-	var shaft_count: int = 14
+	# 22 crossed volumetric sun-shaft columns distributed in concentric rings around the sub
+	var shaft_count: int = 22
 	for i in range(shaft_count):
 		var ring_t: float = float(i) / float(shaft_count)
 		var angle: float = ring_t * TAU + rng.randf_range(-0.18, 0.18)
@@ -36,10 +36,10 @@ func _build_shafts_mesh() -> void:
 		var cx: float = cos(angle) * radius
 		var cz: float = sin(angle) * radius
 
-		var top_w: float = rng.randf_range(3.6, 6.4)
+		var top_w: float = rng.randf_range(2.5, 5.0)
 		var bot_w: float = top_w * rng.randf_range(1.65, 2.25)
 		var top_y: float = 2.0
-		var bot_y: float = -rng.randf_range(44.0, 62.0)
+		var bot_y: float = -rng.randf_range(46.0, 66.0)
 		var seed_col := Color(rng.randf(), 0.0, 0.0, 1.0)
 		var base_rot: float = rng.randf_range(0.0, PI)
 
@@ -84,13 +84,13 @@ func update_lighting(
 	var s_dir: Vector3 = sun_dir.normalized()
 	var sun_above: float = smoothstep(-0.02, 0.20, s_dir.y)
 	var depth_m: float = maxf(0.0, water_surface_y - eye_pos.y)
-	var depth_vis: float = 1.0 - smoothstep(38.0, 66.0, depth_m)
+	var depth_vis: float = 1.0 - smoothstep(38.0, 70.0, depth_m)
 
 	var final_intensity: float = (
 		submersion_t
 		* sun_above
 		* depth_vis
-		* clampf(sun_energy * 0.42, 0.0, 0.85)
+		* clampf(sun_energy * 0.48, 0.0, 0.94)
 		* lerpf(1.0, 0.30, clampf(fog_thickness, 0.0, 1.0))
 		* quality_scale
 	)
@@ -104,7 +104,8 @@ func update_lighting(
 	global_position = Vector3(eye_pos.x, water_surface_y, eye_pos.z)
 
 	# Align local +Y axis cleanly along the Snell-refracted underwater sun ray
-	var refr_up := Vector3(s_dir.x * 0.72, maxf(s_dir.y, 0.28), s_dir.z * 0.72).normalized()
+	var refr_xz := Vector2(s_dir.x, s_dir.z) * 0.75
+	var refr_up := Vector3(refr_xz.x, sqrt(maxf(0.0, 1.0 - refr_xz.length_squared())), refr_xz.y)
 	var right_axis: Vector3 = Vector3.FORWARD.cross(refr_up)
 	if right_axis.length_squared() < 0.001:
 		right_axis = Vector3.RIGHT.cross(refr_up)
@@ -113,14 +114,14 @@ func update_lighting(
 	global_transform.basis = Basis(right_axis, refr_up, fwd_axis)
 
 	# Warm golden-turquoise near surface/sunset -> cool vivid cyan deeper down
-	var shallow_warm: float = 1.0 - smoothstep(4.0, 26.0, depth_m)
-	var marine_cyan := Color(0.24, 0.80, 0.90)
+	var shallow_warm: float = 1.0 - smoothstep(12.0, 48.0, depth_m)
+	var marine_cyan := Color(0.48, 0.85, 0.83)
 	var warm_shaft := Color(
-		lerpf(marine_cyan.r, sun_col.r, 0.52 * shallow_warm),
-		lerpf(marine_cyan.g, sun_col.g, 0.45 * shallow_warm),
-		lerpf(marine_cyan.b, sun_col.b, 0.35 * shallow_warm)
+		lerpf(marine_cyan.r, sun_col.r, 0.75 * shallow_warm),
+		lerpf(marine_cyan.g, sun_col.g, 0.62 * shallow_warm),
+		lerpf(marine_cyan.b, sun_col.b, 0.48 * shallow_warm)
 	)
 
 	_material.set_shader_parameter("shaft_color", Vector3(warm_shaft.r, warm_shaft.g, warm_shaft.b))
-	_material.set_shader_parameter("intensity", final_intensity * 0.48)
+	_material.set_shader_parameter("intensity", final_intensity * 0.36)
 	_material.set_shader_parameter("water_surface_y", water_surface_y)
