@@ -94,6 +94,8 @@ void fragment() {
 	float ripple_tone = clamp(dot(sand_col, vec3(0.30, 0.59, 0.11)) / 0.125, 0.60, 1.35);
 	vec3 pale_sand = vec3(0.67, 0.57, 0.43) * ripple_tone;
 	sand_col = mix(sand_col, pale_sand, shelf * 0.91);
+	float limestone_variation = clamp(dot(rock_col, vec3(0.30, 0.59, 0.11)) / 0.055, 0.45, 1.35);
+	rock_col = mix(rock_col, vec3(0.32, 0.25, 0.16) * limestone_variation, shelf * 0.84);
 	rock_mask *= mix(1.0, 0.78, shelf * (1.0 - smoothstep(0.08, 0.32, slope)));
 	float abyss_t = clamp(max(v_biome_color.b * smoothstep(48.0, 120.0, depth_m), smoothstep(55.0, 220.0, depth_m)), 0.0, 1.0);
 	vec3 base_albedo = mix(sand_col, rock_col, rock_mask);

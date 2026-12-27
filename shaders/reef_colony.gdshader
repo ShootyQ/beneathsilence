@@ -8,6 +8,7 @@ uniform vec3 sun_direction = vec3(0.45, 0.42, -0.78);
 uniform vec3 sun_color : source_color = vec3(1.0, 0.95, 0.86);
 uniform float sun_energy = 1.6;
 uniform float sway_strength = 0.0;
+uniform float sway_height = 2.1;
 varying vec3 world_pos;
 varying vec3 world_normal;
 varying float colony_height;
@@ -16,7 +17,7 @@ void vertex() {
 	// Only the flexible golden fronds sway, and their base remains fixed.
 	vec3 center = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
 	colony_height = VERTEX.y;
-	float t = clamp(VERTEX.y / 2.1, 0.0, 1.0);
+	float t = clamp(VERTEX.y / sway_height, 0.0, 1.0);
 	float phase = center.x * 0.42 + center.z * 0.25 + TIME * 1.15;
 	VERTEX.x += sin(phase + VERTEX.y) * t * t * sway_strength;
 	VERTEX.z += cos(phase * 0.83) * t * t * sway_strength * 0.65;

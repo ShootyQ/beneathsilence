@@ -8,6 +8,12 @@ extends RefCounted
 ##   3. Abyssal Plain (-110 m to -175 m) — vast, flowing deep-sea silt swells
 ##   4. Abyssal Trench (-230 m to -360 m+) — grand U-shaped curved submarine canyons
 
+# Reef habitat fields are evaluated in world space, never per chunk, so
+# channels, ridges and garden/sponge/kelp transitions cross chunk borders.
+enum ReefHabitat { BARE, SAND_CHANNEL, GARDEN, RIDGE, SPONGE, KELP }
+const REEF_DEPTH_LIMIT := -44.0
+const REEF_CHANNEL_EDGE := 0.105
+
 var world_seed: int = 7701
 
 var _noise_biome_depth := FastNoiseLite.new()
@@ -17,6 +23,9 @@ var _noise_warp := FastNoiseLite.new()
 var _noise_mounds := FastNoiseLite.new()
 var _noise_trench := FastNoiseLite.new()
 var _noise_undulate := FastNoiseLite.new()
+var _noise_reef_channel := FastNoiseLite.new()
+var _noise_reef_habitat := FastNoiseLite.new()
+var _noise_reef_relief := FastNoiseLite.new()
 
 
 func _init(seed_val: int = 7701) -> void:
@@ -69,9 +78,64 @@ func _init_noises() -> void:
 	_noise_undulate.fractal_octaves = 2
 	_noise_undulate.fractal_gain = 0.35
 
+	_noise_reef_channel.seed = world_seed + 4109
+	_noise_reef_channel.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_noise_reef_channel.frequency = 0.014
+	_noise_reef_channel.fractal_octaves = 2
+	_noise_reef_channel.fractal_gain = 0.28
+
+	_noise_reef_habitat.seed = world_seed + 7419
+	_noise_reef_habitat.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_noise_reef_habitat.frequency = 0.018
+	_noise_reef_habitat.fractal_octaves = 2
+	_noise_reef_habitat.fractal_gain = 0.42
+
+	_noise_reef_relief.seed = world_seed + 5511
+	_noise_reef_relief.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_noise_reef_relief.frequency = 0.038
+	_noise_reef_relief.fractal_octaves = 2
+	_noise_reef_relief.fractal_gain = 0.24
+
 
 ## Fast height-only sample (used for analytical normals, scatter placement, and floor clearance).
 func sample_height(x: float, z: float) -> float:
+	var base := sample_base_height(x, z)
+	# Real terrain relief, not floating props: the height sampler, collision
+	# terrain, fish floor clearance and coral roots all share these reef banks.
+	if base < REEF_DEPTH_LIMIT or base > -11.0:
+		return base
+	var reef := smoothstep(REEF_CHANNEL_EDGE, 0.33, reef_channel_value(x, z))
+	var depth_fade := smoothstep(REEF_DEPTH_LIMIT, -29.0, base)
+	var wreck_clear := smoothstep(22.0, 42.0, Vector2(x - 2.0, z + 56.0).length())
+	var h := _noise_reef_habitat.get_noise_2d(x, z)
+	var m := smoothstep(-0.36, 0.55, _noise_reef_relief.get_noise_2d(x, z))
+	var ridge := smoothstep(0.13, 0.50, h)
+	# Curving limestone crests 1–5 m high with smaller rounded heads.
+	var rise := reef * depth_fade * wreck_clear * (0.45 + m * (1.65 + ridge * 3.1))
+	return minf(base + rise, -11.0)
+
+
+func reef_channel_value(x: float, z: float) -> float:
+	return absf(_noise_reef_channel.get_noise_2d(x, z))
+
+
+func reef_habitat_at(x: float, z: float, floor_y: float) -> int:
+	if floor_y < REEF_DEPTH_LIMIT or floor_y > -11.0 or Vector2(x - 2.0, z + 56.0).length() < 22.0:
+		return ReefHabitat.BARE
+	if reef_channel_value(x, z) < REEF_CHANNEL_EDGE:
+		return ReefHabitat.SAND_CHANNEL
+	var h := _noise_reef_habitat.get_noise_2d(x, z)
+	if h > 0.21:
+		return ReefHabitat.RIDGE
+	if h < -0.29:
+		return ReefHabitat.KELP
+	if h < -0.05:
+		return ReefHabitat.SPONGE
+	return ReefHabitat.GARDEN
+
+
+## Original bathymetry, before localized reef limestone relief.
+func sample_base_height(x: float, z: float) -> float:
 	# Soft current-like domain warp creates flowing curved contours
 	var wx: float = x + _noise_warp.get_noise_2d(x, z) * 34.0
 	var wz: float = z + _noise_warp.get_noise_2d(x + 140.0, z - 90.0) * 34.0
@@ -158,6 +222,17 @@ func sample_vertex_biome_color(x: float, z: float, y: float, normal: Vector3) ->
 	var sand_w: float = clampf((1.0 - smoothstep(0.14, 0.44, slope)) * (1.0 - mound_w * 0.55), 0.0, 1.0)
 	var basalt_w: float = clampf(mound_w * 0.65 + smoothstep(0.18, 0.50, slope) * 0.72, 0.0, 1.0)
 	var abyss_w: float = clampf(maxf(smoothstep(0.0, 0.55, b_depth), smoothstep(-60.0, -210.0, y)), 0.0, 1.0)
+	if y >= REEF_DEPTH_LIMIT:
+		var habitat := reef_habitat_at(x, z, y)
+		if habitat == ReefHabitat.SAND_CHANNEL:
+			sand_w = 1.0
+			basalt_w = minf(basalt_w, 0.08)
+		elif habitat in [ReefHabitat.GARDEN, ReefHabitat.RIDGE, ReefHabitat.SPONGE]:
+			var reef_edge := smoothstep(REEF_CHANNEL_EDGE, 0.32, reef_channel_value(x, z))
+			var reef_stone := (0.58 if habitat == ReefHabitat.RIDGE else 0.28) * reef_edge
+			basalt_w = maxf(basalt_w, reef_stone)
+			sand_w = lerpf(sand_w, 0.42, reef_stone)
+
 
 	# Smooth curvature AO accentuates gentle valleys & curved canyon walls
 	var h_avg: float = (

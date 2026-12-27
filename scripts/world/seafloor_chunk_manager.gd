@@ -316,7 +316,7 @@ func _populate_chunk_scatter(chunk_root: Node3D, coord: Vector2i, x0: float, z0:
 		if Vector2(wx - 2.0, wz + 56.0).length() < 16.0:
 			continue # Keep sunken wreck footprint clear
 		var wy: float = terrain_math.sample_height(wx, wz)
-		if wy < -240.0:
+		if wy < -240.0 or terrain_math.reef_habitat_at(wx, wz, wy) != SeafloorTerrainMath.ReefHabitat.BARE:
 			continue
 		var n: Vector3 = terrain_math.sample_normal(wx, wz, 2.0)
 		if n.y < 0.58:
@@ -338,7 +338,7 @@ func _populate_chunk_scatter(chunk_root: Node3D, coord: Vector2i, x0: float, z0:
 		if Vector2(wx - 2.0, wz + 56.0).length() < 22.0:
 			continue
 		var wy: float = terrain_math.sample_height(wx, wz)
-		if wy < -240.0:
+		if wy < -240.0 or terrain_math.reef_habitat_at(wx, wz, wy) != SeafloorTerrainMath.ReefHabitat.BARE:
 			continue
 		var n: Vector3 = terrain_math.sample_normal(wx, wz, 2.4)
 		if n.y < 0.65:
@@ -352,14 +352,14 @@ func _populate_chunk_scatter(chunk_root: Node3D, coord: Vector2i, x0: float, z0:
 		)).scaled(Vector3(sx, sy, sx * rng.randf_range(0.75, 1.35)))
 		spire_xforms.append(Transform3D(basis, Vector3(lx, wy - sy * 0.42, lz)))
 
-	# 3. Swaying underwater kelp clusters on sunlit shallow shelves (depth < 44 m, 52 candidates)
-	for _i in range(52):
+	# 3. Swaying underwater kelp clusters on sunlit shallow shelves (depth < 44 m, 80 candidates)
+	for _i in range(80):
 		var lx: float = rng.randf_range(3.0, CHUNK_SIZE - 3.0)
 		var lz: float = rng.randf_range(3.0, CHUNK_SIZE - 3.0)
 		var wx: float = x0 + lx
 		var wz: float = z0 + lz
 		var wy: float = terrain_math.sample_height(wx, wz)
-		if wy < -44.0 or wy > -11.0:
+		if terrain_math.reef_habitat_at(wx, wz, wy) != SeafloorTerrainMath.ReefHabitat.KELP:
 			continue
 		var n: Vector3 = terrain_math.sample_normal(wx, wz, 1.6)
 		if n.y < 0.78:
@@ -367,7 +367,7 @@ func _populate_chunk_scatter(chunk_root: Node3D, coord: Vector2i, x0: float, z0:
 		var h_scale: float = rng.randf_range(0.75, 1.85)
 		var w_scale: float = rng.randf_range(0.85, 1.35)
 		var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(w_scale, h_scale, w_scale))
-		kelp_xforms.append(Transform3D(basis, Vector3(lx, wy - 0.12, lz)))
+		kelp_xforms.append(Transform3D(basis, Vector3(lx, ReefScatter.sample_chunk_surface(terrain_math, Vector2(wx, wz), Vector2(x0, z0), CHUNK_SIZE, NEAR_GRID) - 0.12, lz)))
 
 	_add_multimesh_batch(chunk_root, "BouldersMM", _boulder_mesh, _rock_material, boulder_xforms)
 	_add_multimesh_batch(chunk_root, "MoundsMM", _spire_mesh, _rock_material, spire_xforms)
