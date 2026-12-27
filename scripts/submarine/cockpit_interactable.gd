@@ -29,6 +29,7 @@ var get_status_text: Callable
 var _moving_part: Node3D
 var _highlight_meshes: Array[MeshInstance3D] = []
 var _led_material: StandardMaterial3D
+var indicator_scale := 1.0
 var _led_color_on: Color = Color(0.25, 1.0, 0.45)
 var _led_color_off: Color = Color(0.10, 0.14, 0.12)
 
@@ -173,7 +174,8 @@ func _process(delta: float) -> void:
 			_moving_part.position = _base_pos + Vector3(0.0, 0.0, -push_depth)
 
 	if _led_material != null:
+		is_on = is_on and indicator_scale > 0.0
 		_led_material.albedo_color = _led_color_on if is_on else _led_color_off
 		_led_material.emission_enabled = is_on
 		_led_material.emission = _led_color_on
-		_led_material.emission_energy_multiplier = 2.2 if is_on else 0.0
+		_led_material.emission_energy_multiplier = 2.2 * indicator_scale if is_on else 0.0

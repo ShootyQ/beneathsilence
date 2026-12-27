@@ -2,6 +2,7 @@ shader_type spatial;
 render_mode unshaded;
 
 uniform sampler2D feed_texture : source_color, filter_linear;
+uniform float instrument_brightness : hint_range(0.0, 1.0) = 1.0;
 uniform float power_on : hint_range(0.0, 1.0) = 1.0;
 uniform int display_mode = 0; // 0 = Low-Light Cyan/Mono, 1 = Night Vision Green, 2 = High-Contrast Amber/Thermal
 uniform float snap_flash : hint_range(0.0, 1.0) = 0.0;
@@ -55,6 +56,6 @@ void fragment() {
 
 		vec3 col = (graded * scan * hum_bar + vec3(grain)) * vignette * power_on;
 		col = mix(col, vec3(0.95, 1.0, 0.98), snap_flash);
-		ALBEDO = clamp(col, 0.0, 1.4);
+		ALBEDO = instrument_brightness * clamp(col, 0.0, 1.4);
 	}
 }

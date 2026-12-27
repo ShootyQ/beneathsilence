@@ -58,6 +58,8 @@ const HELM_V2 = preload("res://assets/models/cockpit_v2/helm.glb")
 const Finishes = preload("res://scripts/submarine/cockpit_finishes.gd")
 const EDGE_WEAR = preload("res://assets/models/cockpit_v2/edge_wear.glb")
 var _finishes: Finishes
+const Lighting = preload("res://scripts/submarine/cockpit_lighting.gd")
+var lighting: Lighting
 var _using_glb_shell: bool = false
 
 
@@ -68,6 +70,7 @@ func build(sub_state: SubmarineState, focus_cb: Callable) -> void:
 	if use_v2:
 		# Actual open apertures. Reserve any optical effects for a future environment pass.
 		hardware = Hardware.new()
+		lighting = Lighting.new()
 		var cabin := CABIN_V2.instantiate()
 		cabin.name = "PressureCabinV2"
 		add_child(cabin)
@@ -87,6 +90,7 @@ func build(sub_state: SubmarineState, focus_cb: Callable) -> void:
 		add_child(EDGE_WEAR.instantiate())
 		_finishes = Finishes.new()
 		_finishes.apply(self)
+		lighting.build(self)
 		state.state_changed.connect(_on_hardware_change)
 		state.sonar_ping_requested.connect(hardware.flash.bind("yoke_ping"))
 		state.photo_snap_requested.connect(hardware.flash.bind("yoke_snap"))
@@ -142,6 +146,10 @@ func _process(delta: float) -> void:
 		stbd_flood.visible = s_on
 	if aux_spot != null:
 		aux_spot.visible = a_on
+
+	if lighting:
+		lighting.update(self, 1.0 - exp(-11.0 * delta))
+		return
 
 	# Sync interior cabin lighting (Blackout / Warm Amber / Red Night)
 	var mode: int = 2 if state.silent_running and state.cabin_light_mode == 1 else state.cabin_light_mode
@@ -845,6 +853,8 @@ func _add_analog_gauge(parent: Node3D, pos: Vector3, radius: float, dial_tex_pat
 	fmat.emission_enabled = true
 	fmat.emission_texture = fmat.albedo_texture
 	fmat.emission_energy_multiplier = 0.16
+	if lighting:
+		lighting.dials.append(fmat)
 	face.material_override = fmat
 	holder.add_child(face)
 
