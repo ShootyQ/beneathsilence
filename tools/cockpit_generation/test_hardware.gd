@@ -21,6 +21,27 @@ func _test() -> void:
 				child.set_hovered(false)
 	assert(ids.size() == 37)
 	assert(cabin.hardware.meshes.size() == 21)
+	# Check that PBR finishes are local, shared across panels and isolated
+	# from indicator lights, hover feedback and the window openings.
+	var frame := cabin.find_child("Canopy",true,false) as MeshInstance3D
+	var edge := cabin.find_child("EdgeWear",true,false) as MeshInstance3D
+	var wings := cabin.find_child("InstrumentWings",true,false) as MeshInstance3D
+	assert(edge and edge.mesh.get_surface_count() == 2)
+	assert(frame.get_active_material(0) == wings.get_active_material(0))
+	for part in [frame, edge, wings]:
+		for i in part.mesh.get_surface_count():
+			var mat := part.get_active_material(i) as StandardMaterial3D
+			assert(mat.uv1_triplanar and not mat.uv1_world_triplanar)
+			assert(mat.albedo_texture and mat.normal_enabled and mat.normal_texture)
+			assert(mat.roughness_texture and mat.metallic_texture)
+			assert(mat.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED)
+	var bat := ids.port_flood.find_child("ToggleBat",true,false) as MeshInstance3D
+	assert(bat.material_override.normal_enabled)
+	ids.port_flood.set_hovered(true)
+	assert(bat.material_override.emission_enabled)
+	ids.port_flood.set_hovered(false)
+	assert(not bat.material_override.emission_enabled)
+	assert(ids.port_flood._led_material.albedo_texture == null)
 	assert(cabin.glass_material == null)
 	ids.defogger.interact_click()
 	assert(cabin.glass_material == null)
@@ -76,8 +97,8 @@ func _test() -> void:
 	assert(cabin._needle_depth.has_node("Pointer"))
 	for player in pilot.find_children("*", "AudioStreamPlayer", true, false):
 		player.stop()
-	await create_timer(.2).timeout
+	await create_timer(.45).timeout
 	pilot.queue_free()
 	await process_frame
-	print("PASS: hardware, controls, alarm guard, keyboard feedback and clear canopy")
+	print("PASS: PBR finishes, hardware, controls, alarm guard, keyboard feedback and clear canopy")
 	quit()

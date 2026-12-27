@@ -70,8 +70,37 @@ def rounded(w,h,r,n=3):
             for i,(sx,sy) in enumerate([(1,1),(-1,1),(-1,-1),(1,-1)])
             for j in range(n+1) for t in [(i+j/n)*pi/2]]
 
+# Model tiny paint losses on the flat face beside each bevel. Coordinates
+# stay inside the opaque strip, including on the pressure frame.
+from random import Random
+wear_rng = Random(730)
+chips = []
+def distress(outer, inner, normal):
+    lift = normal.normalized() * .00045
+    for j in range(len(outer)):
+        a,b,c,d = (V(r[k]) for r,k in [(outer,j-1),(outer,j),(inner,j-1),(inner,j)])
+        length = (b-a).length
+        if length < .07:
+            continue
+        for _ in range(round(length*11)):
+            t0 = wear_rng.uniform(.01,.77)
+            span = min(.21,wear_rng.uniform(.005,.039)/length)
+            width = wear_rng.uniform(.0008,.0036)
+            strip = []
+            for i in range(7):
+                t = t0 + span*i/6
+                p = a.lerp(b,t) + lift
+                axis = (c.lerp(d,t)+lift-p).normalized()
+                lo = wear_rng.uniform(.04,.39)
+                hi = lo+.03 if i in (0,6) else wear_rng.uniform(.53,1)
+                strip.append([frame @ (p + axis*width*f) for f in (lo,hi)])
+            chips.append((strip,edge if wear_rng.random()<.68 else copper))
+
 def plate(x,y,z,w,h,d,mat=panel,r=.012,b=.003):
     b=min(b,d*.4,r*.65)
+    if mat in (steel,panel) and min(w,h) > .12:
+        contour = [(x+u,y+v,z) for u,v in rounded(w-2*b,h-2*b,r-b)]
+        distress(contour,[(x+(u-x)*.9,y+(v-y)*.9,z) for u,v,_ in contour],V((0,0,1)))
     sweep([[(x+u,y+v,z+t) for u,v in rounded(w-2*k,h-2*k,r-k)]
            for t,k in [(-d,b),(-d+b,0),(-b,0),(0,b)]],mat)
 
@@ -121,6 +150,7 @@ def window(corners):
         (rubber,[(.036,-.022),(.036,0),(.042,.003),(.048,-.002),(.048,-.022)]),
         (edge,[(.034,-.003),(.034,.003),(.036,.003),(.036,-.003)])]:
         sweep([contour(*q) for q in profile],mat,True)
+    distress(contour(.002,.008), contour(.012,.008), normal)
     # Close the little wedges between neighboring rounded extrusions.
     for sx in (-1,1):
         for sy in (-1,1):
@@ -256,6 +286,18 @@ export('pressure_cabin.glb')
 bpy.ops.object.select_all(action='SELECT')
 bpy.ops.object.delete(use_global=False)
 mount()
+for strip,slot in chips:
+    start = len(verts)
+    for pair in strip:
+        for x,y,z in pair:
+            verts.append((x,-z,y))
+    for i in range(start,len(verts)-2,2):
+        faces.append((i,i+1,i+3,i+2))
+        slots.append(slot)
+finish('EdgeWear')
+export('edge_wear.glb')
+bpy.ops.object.select_all(action='SELECT')
+bpy.ops.object.delete(use_global=False)
 plate(0,.012,.046,.111,.094,.091,steel,.022,.007)
 plate(0,.012,.05,.094,.074,.012,rubber)
 fasten(0,.012,.077,.057,.051)

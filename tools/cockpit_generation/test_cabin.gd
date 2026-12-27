@@ -40,7 +40,7 @@ func _test() -> void:
 			for id in ids:
 				assert(controls.has(id))
 		pilot._ambience.stop()
-		await create_timer(.12).timeout
+		await create_timer(.45).timeout
 		pilot.queue_free()
 		await process_frame
 	print("PASS: clear v2, animated helm mount, light, camera, focus and ", controls.size(), " controls in both cockpits.")
