@@ -22,17 +22,26 @@ func _test() -> void:
 			var height := terrain.sample_height(x, z)
 			var habitat := terrain.reef_habitat_at(x, z, height)
 			habitats[habitat] = habitats.get(habitat, 0) + 1
-			assert(height >= base - .0001 and height - base <= 5.21)
+			if terrain.showcase_weight(x, z) == 0.0:
+				assert(height >= base - .0001 and height - base <= 5.21)
+			else:
+				assert(height <= -11.0)
 			max_rise = maxf(max_rise, height - base)
-			if habitat == SeafloorTerrainMath.ReefHabitat.SAND_CHANNEL or Vector2(x - 2, z + 56).length() < 22.0:
+			if (habitat == SeafloorTerrainMath.ReefHabitat.SAND_CHANNEL and terrain.showcase_weight(x, z) == 0.0) or Vector2(x - 2, z + 56).length() < 22.0:
 				assert(is_equal_approx(base, height))
-	assert(habitats.size() == 6 and max_rise > 2.0)
+	assert(habitats.size() == 6 and max_rise > 10.0)
 	print("PASS: all six habitat classes; maximum sampled relief ", max_rise, " m")
 	var total := 0
 	var per_species: Array[int] = []
 	per_species.resize(14)
 	per_species.fill(0)
 	var deep_chunks := 0
+	for z in range(-20, 80, 2):
+		var x := 18.0 + 8.0 * sin((z - 28.0) * .055) + 5.0 * sin((z - 28.0) * .11 + .8)
+		assert(terrain.showcase_reef_mask(x, z) < .05)
+		assert(terrain.sample_height(x, z) < -22.0)
+	var dense_count := 0
+	var wall_count := 0
 	for z in range(-2, 3):
 		for x in range(-2, 3):
 			var coord := Vector2i(x, z)
@@ -51,21 +60,27 @@ func _test() -> void:
 					assert(scale.x >= .7999 and scale.x <= 1.2001)
 					assert(is_equal_approx(scale.x, scale.y) and is_equal_approx(scale.x, scale.z))
 					assert(Vector2(p.x - 2, p.z + 56).length() >= 22.0)
+					if terrain.showcase_weight(p.x, p.z) > .35:
+						dense_count += 1
+						if transform.basis.y.normalized().y < .90:
+							wall_count += 1
 					per_species[species_idx] += 1
 					chunk_count += 1
 			total += chunk_count
 			if chunk_count == 0:
 				deep_chunks += 1
 			if coord == Vector2i.ZERO:
-				assert(chunk_count >= 375)
+				assert(chunk_count >= 2000)
 				print("Starter shelf colony count: ", chunk_count)
+	print("Showcase colonies: ", dense_count, ", side-growing: ", wall_count)
+	assert(dense_count >= 3500 and wall_count > 300)
 	for count in per_species:
 		assert(count > 0)
 	assert(deep_chunks > 0)
 	var parent := Node3D.new()
 	root.add_child(parent)
 	reefs.populate(parent, terrain, Vector2i.ZERO, 128.0)
-	assert(parent.get_child_count() <= 56 and parent.get_child_count() > 0)
+	assert(parent.get_child_count() <= 224 and parent.get_child_count() > 0)
 	var rendered := 0
 	for node in parent.get_children():
 		assert(node is MultiMeshInstance3D)
@@ -78,6 +93,19 @@ func _test() -> void:
 	manager.set_process(false)
 	var chunk: Node3D = manager._chunks[Vector2i.ZERO]["node"]
 	assert(not chunk.find_children("Reef_*", "MultiMeshInstance3D", false, false).is_empty())
+	var arch: MeshInstance3D = chunk.get_node("TerrainBody/LivingReefArch")
+	var arch_collision: CollisionShape3D = chunk.get_node("TerrainBody/ReefArchCollision")
+	assert(arch.mesh.get_aabb().size.x > 30.0 and arch.mesh.get_aabb().end.y < -11.0)
+	assert(arch_collision.shape != null and arch_collision.disabled)
+	manager.set_collision_enabled(true)
+	assert(not arch_collision.disabled)
+	manager.set_collision_enabled(false)
+	assert(arch_collision.disabled)
+	var arch_colonies := 0
+	for node in chunk.find_children("ArchCoral_*", "MultiMeshInstance3D", false, false):
+		arch_colonies += node.multimesh.instance_count
+	assert(arch_colonies > 90)
+	print("PASS: open reef arch, collision toggle, ", arch_colonies, " attached colonies")
 	manager.set_sun_state(Vector3.UP, Color.WHITE, 0.0)
 	assert(manager._reefs._materials[0].get_shader_parameter("sun_energy") == 0.0)
 	manager._spawn_or_replace_chunk(Vector2i.ZERO, 1)

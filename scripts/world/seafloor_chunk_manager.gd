@@ -10,7 +10,7 @@ extends Node3D
 const CHUNK_SIZE: float = 128.0
 const NEAR_RADIUS: int = 1      # 3x3 high-res chunks (384 x 384 m) around player
 const MID_RADIUS: int = 3       # 7x7 total streamed footprint (896 x 896 m)
-const NEAR_GRID: int = 40       # 3.2 m vertex spacing for smooth curved hills
+const NEAR_GRID: int = 64       # 2.0 m vertex spacing for smooth curved hills
 const MID_GRID: int = 16        # 8.0 m vertex spacing for curved distant silhouettes
 const SKIRT_DROP: float = 14.0  # Vertical skirt hides LOD border transitions
 const MAX_CHUNKS_PER_FRAME: int = 2
@@ -59,6 +59,11 @@ func set_collision_enabled(enabled: bool) -> void:
 		var cs: CollisionShape3D = entry["col_shape"]
 		if cs != null:
 			cs.disabled = not _collision_enabled
+		var body: StaticBody3D = entry["body"]
+		if body != null:
+			var arch_collision := body.get_node_or_null("ReefArchCollision") as CollisionShape3D
+			if arch_collision != null:
+				arch_collision.disabled = not _collision_enabled
 
 
 func set_sun_state(sun_dir: Vector3, sun_col: Color, energy: float) -> void:
@@ -195,6 +200,7 @@ func _spawn_or_replace_chunk(coord: Vector2i, lod: int) -> void:
 
 		_populate_chunk_scatter(chunk_root, coord, world_x0, world_z0)
 		_reefs.populate(chunk_root, terrain_math, coord, CHUNK_SIZE)
+		_reefs.populate_showcase_arch(chunk_root, body, terrain_math, coord, CHUNK_SIZE, _terrain_material, _collision_enabled)
 	else:
 		var mi_mid := MeshInstance3D.new()
 		mi_mid.mesh = terrain_mesh
@@ -408,6 +414,7 @@ func _create_shared_resources() -> void:
 	_terrain_material.set_shader_parameter("sand_normal_tex", load("res://assets/textures/seafloor/sand_normal.png"))
 	_terrain_material.set_shader_parameter("basalt_albedo_tex", load("res://assets/textures/seafloor/basalt_albedo.png"))
 	_terrain_material.set_shader_parameter("basalt_normal_tex", load("res://assets/textures/seafloor/basalt_normal.png"))
+	_terrain_material.set_shader_parameter("reef_crust_tex", load("res://assets/textures/seafloor/reef_crust.png"))
 	_terrain_material.set_shader_parameter("caustics_tex", load("res://assets/textures/seafloor/caustics.png"))
 
 	# Wet dark basalt material for instanced boulders & curved rock mounds

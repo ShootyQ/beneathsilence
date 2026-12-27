@@ -11,6 +11,7 @@ uniform sampler2D sand_albedo_tex : source_color, repeat_enable, filter_linear_m
 uniform sampler2D sand_normal_tex : hint_normal, repeat_enable, filter_linear_mipmap;
 uniform sampler2D basalt_albedo_tex : source_color, repeat_enable, filter_linear_mipmap;
 uniform sampler2D basalt_normal_tex : hint_normal, repeat_enable, filter_linear_mipmap;
+uniform sampler2D reef_crust_tex : source_color, repeat_enable, filter_linear_mipmap;
 uniform sampler2D caustics_tex : repeat_enable, filter_linear_mipmap;
 
 uniform float sand_scale = 0.12;
@@ -99,6 +100,16 @@ void fragment() {
 	rock_mask *= mix(1.0, 0.78, shelf * (1.0 - smoothstep(0.08, 0.32, slope)));
 	float abyss_t = clamp(max(v_biome_color.b * smoothstep(48.0, 120.0, depth_m), smoothstep(55.0, 220.0, depth_m)), 0.0, 1.0);
 	vec3 base_albedo = mix(sand_col, rock_col, rock_mask);
+	// Encrusting coral/old skeletons cover the limestone between the 3D
+	// colonies. Keep the distant reef colored after the instances fade.
+	vec2 reef_p = v_world_pos.xz - vec2(18.0, 28.0);
+	float demo_zone = 1.0 - smoothstep(62.0, 75.0, max(abs(reef_p.x), abs(reef_p.y)));
+	float living = demo_zone * smoothstep(0.57, 0.91, v_biome_color.g) * (1.0 - smoothstep(0.08, 0.48, v_biome_color.r));
+	if (living > 0.01) {
+		vec3 crust = sample_triplanar_albedo(reef_crust_tex, v_world_pos, tri_w, 0.40);
+		vec3 crust_macro = sample_triplanar_albedo(reef_crust_tex, v_world_pos + vec3(12.2), tri_w, 0.095);
+		base_albedo = mix(base_albedo, mix(crust, crust_macro, 0.27), living * 0.95);
+	}
 	vec3 deep_tint = vec3(0.42, 0.52, 0.58);
 	base_albedo = mix(base_albedo, base_albedo * deep_tint, abyss_t * 0.65);
 

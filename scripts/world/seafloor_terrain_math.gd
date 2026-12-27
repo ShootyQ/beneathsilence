@@ -13,6 +13,9 @@ extends RefCounted
 enum ReefHabitat { BARE, SAND_CHANNEL, GARDEN, RIDGE, SPONGE, KELP }
 const REEF_DEPTH_LIMIT := -44.0
 const REEF_CHANNEL_EDGE := 0.105
+# The first 150 m showcase is intentionally composed instead of uniformly scattered.
+const SHOWCASE_CENTER := Vector2(18.0, 28.0)
+const SHOWCASE_HALF_SIZE := 75.0
 
 var world_seed: int = 7701
 
@@ -98,21 +101,49 @@ func _init_noises() -> void:
 
 
 ## Fast height-only sample (used for analytical normals, scatter placement, and floor clearance).
+func showcase_weight(x: float, z: float) -> float:
+	var p := Vector2(x, z) - SHOWCASE_CENTER
+	var edge := maxf(absf(p.x), absf(p.y))
+	var wreck_clear := smoothstep(26.0, 43.0, Vector2(x - 2.0, z + 56.0).length())
+	return (1.0 - smoothstep(62.0, SHOWCASE_HALF_SIZE, edge)) * wreck_clear
+
+
+# A broad navigable winding channel and a transverse route divide continuous
+# reef walls into gardens. Noise breaks the banks into organic rounded heads.
+func showcase_reef_mask(x: float, z: float) -> float:
+	var p := Vector2(x, z) - SHOWCASE_CENTER
+	var channel_x := 8.0 * sin(p.y * .055) + 5.0 * sin(p.y * .11 + .8)
+	var channel_w := 8.0 + 2.0 * sin(p.y * .038)
+	var bank := smoothstep(channel_w, channel_w + 7.0, absf(p.x - channel_x))
+	var cross_z := 28.0 + 5.5 * sin(p.x * .07)
+	var cross := smoothstep(4.5, 10.0, absf(p.y - cross_z))
+	var pockets := smoothstep(-.40, -.12, _noise_reef_relief.get_noise_2d(x, z))
+	return bank * cross * lerpf(.48, 1.0, pockets)
+
+
 func sample_height(x: float, z: float) -> float:
 	var base := sample_base_height(x, z)
-	# Real terrain relief, not floating props: the height sampler, collision
-	# terrain, fish floor clearance and coral roots all share these reef banks.
-	if base < REEF_DEPTH_LIMIT or base > -11.0:
-		return base
-	var reef := smoothstep(REEF_CHANNEL_EDGE, 0.33, reef_channel_value(x, z))
-	var depth_fade := smoothstep(REEF_DEPTH_LIMIT, -29.0, base)
-	var wreck_clear := smoothstep(22.0, 42.0, Vector2(x - 2.0, z + 56.0).length())
-	var h := _noise_reef_habitat.get_noise_2d(x, z)
-	var m := smoothstep(-0.36, 0.55, _noise_reef_relief.get_noise_2d(x, z))
-	var ridge := smoothstep(0.13, 0.50, h)
-	# Curving limestone crests 1–5 m high with smaller rounded heads.
-	var rise := reef * depth_fade * wreck_clear * (0.45 + m * (1.65 + ridge * 3.1))
-	return minf(base + rise, -11.0)
+	var phase3 := base
+	if base >= REEF_DEPTH_LIMIT and base <= -11.0:
+		var reef := smoothstep(REEF_CHANNEL_EDGE, 0.33, reef_channel_value(x, z))
+		var depth_fade := smoothstep(REEF_DEPTH_LIMIT, -29.0, base)
+		var wreck_clear := smoothstep(22.0, 42.0, Vector2(x - 2.0, z + 56.0).length())
+		var h := _noise_reef_habitat.get_noise_2d(x, z)
+		var m := smoothstep(-0.36, 0.55, _noise_reef_relief.get_noise_2d(x, z))
+		var ridge := smoothstep(0.13, 0.50, h)
+		phase3 = minf(base + reef * depth_fade * wreck_clear * (0.45 + m * (1.65 + ridge * 3.1)), -11.0)
+	var w := showcase_weight(x, z)
+	if w <= 0.0:
+		return phase3
+	# A gently undulating lagoon at 30–35 m with steep limestone banks,
+	# lobed reef heads and terraced crests. Preserve safe ship draft.
+	var floor := minf(maxf(base, -33.5 + 1.8 * _noise_reef_habitat.get_noise_2d(x, z)), -25.0)
+	var mask := showcase_reef_mask(x, z)
+	var heads := smoothstep(-.46, .48, _noise_reef_relief.get_noise_2d(x, z))
+	var spine := smoothstep(-.28, .55, _noise_reef_habitat.get_noise_2d(x, z))
+	var micro := .5 + .5 * sin(x * .49 + 1.3 * sin(z * .31)) * cos(z * .39)
+	var height := minf(floor + mask * (5.5 + 7.0 * heads + 3.5 * spine + 1.1 * micro), -11.5)
+	return lerpf(phase3, height, w)
 
 
 func reef_channel_value(x: float, z: float) -> float:
@@ -122,6 +153,15 @@ func reef_channel_value(x: float, z: float) -> float:
 func reef_habitat_at(x: float, z: float, floor_y: float) -> int:
 	if floor_y < REEF_DEPTH_LIMIT or floor_y > -11.0 or Vector2(x - 2.0, z + 56.0).length() < 22.0:
 		return ReefHabitat.BARE
+	if showcase_weight(x, z) > .35:
+		if showcase_reef_mask(x, z) < .12:
+			return ReefHabitat.SAND_CHANNEL
+		var field := _noise_reef_habitat.get_noise_2d(x, z)
+		if field > .18:
+			return ReefHabitat.RIDGE
+		if field < -.22:
+			return ReefHabitat.SPONGE
+		return ReefHabitat.GARDEN
 	if reef_channel_value(x, z) < REEF_CHANNEL_EDGE:
 		return ReefHabitat.SAND_CHANNEL
 	var h := _noise_reef_habitat.get_noise_2d(x, z)
@@ -227,6 +267,10 @@ func sample_vertex_biome_color(x: float, z: float, y: float, normal: Vector3) ->
 		if habitat == ReefHabitat.SAND_CHANNEL:
 			sand_w = 1.0
 			basalt_w = minf(basalt_w, 0.08)
+		elif showcase_weight(x, z) > .35 and habitat >= ReefHabitat.GARDEN:
+			var living := smoothstep(.10, .43, showcase_reef_mask(x, z))
+			sand_w = lerpf(sand_w, .04, living)
+			basalt_w = maxf(basalt_w, .96 * living)
 		elif habitat in [ReefHabitat.GARDEN, ReefHabitat.RIDGE, ReefHabitat.SPONGE]:
 			var reef_edge := smoothstep(REEF_CHANNEL_EDGE, 0.32, reef_channel_value(x, z))
 			var reef_stone := (0.58 if habitat == ReefHabitat.RIDGE else 0.28) * reef_edge
