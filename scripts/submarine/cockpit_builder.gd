@@ -51,6 +51,8 @@ var _mat_brass: StandardMaterial3D
 var _mat_chrome: StandardMaterial3D
 var _mat_red_switch: StandardMaterial3D
 var use_v2 := true
+const Hardware = preload("res://scripts/submarine/cockpit_hardware.gd")
+var hardware: Hardware
 const CABIN_V2 = preload("res://assets/models/cockpit_v2/pressure_cabin.glb")
 const HELM_V2 = preload("res://assets/models/cockpit_v2/helm.glb")
 var _using_glb_shell: bool = false
@@ -62,6 +64,7 @@ func build(sub_state: SubmarineState, focus_cb: Callable) -> void:
 	_create_materials()
 	if use_v2:
 		# Actual open apertures. Reserve any optical effects for a future environment pass.
+		hardware = Hardware.new()
 		var cabin := CABIN_V2.instantiate()
 		cabin.name = "PressureCabinV2"
 		add_child(cabin)
@@ -77,6 +80,17 @@ func build(sub_state: SubmarineState, focus_cb: Callable) -> void:
 	_build_far_right_throttle_wing()
 	_build_exterior_floodlights()
 	_build_interior_lighting()
+	if use_v2:
+		state.state_changed.connect(_on_hardware_change)
+		state.sonar_ping_requested.connect(hardware.flash.bind("yoke_ping"))
+		state.photo_snap_requested.connect(hardware.flash.bind("yoke_snap"))
+
+
+func _on_hardware_change(key: String) -> void:
+	match key:
+		"all_stop": hardware.flash("all_stop")
+		"active_camera": hardware.flash("cam_%d" % state.active_camera)
+		"crt_display_mode": hardware.flash("crt_mode")
 
 
 func _process(delta: float) -> void:
@@ -357,7 +371,7 @@ func _build_overhead_console() -> void:
 	)
 	_add_red_rocker(root, Vector3(0.438, 0.048, 0.012), "cabin_lights", "Cabin Lighting Mode", "N",
 		func(): state.cycle_cabin_light(),
-		func(): return state.cabin_light_mode > 0,
+		func(): return state.cabin_light_mode / 2.0 if use_v2 else state.cabin_light_mode > 0,
 		func(): return SubmarineState.CABIN_LIGHT_NAMES[state.cabin_light_mode]
 	)
 
@@ -833,6 +847,11 @@ func _add_analog_gauge(parent: Node3D, pos: Vector3, radius: float, dial_tex_pat
 	needle_pivot.position = Vector3(0.0, 0.0, 0.019)
 	holder.add_child(needle_pivot)
 
+	if use_v2:
+		hardware.part(needle_pivot, "Pointer", Vector3.ZERO, radius, hardware.finish(Color("982c1b")))
+		hardware.part(needle_pivot, "Spindle", Vector3.ZERO, radius)
+		return needle_pivot
+
 	var needle_mat := StandardMaterial3D.new()
 	needle_mat.albedo_color = Color(0.75, 0.14, 0.10)
 	needle_mat.roughness = 0.4
@@ -844,6 +863,9 @@ func _add_analog_gauge(parent: Node3D, pos: Vector3, radius: float, dial_tex_pat
 
 
 func _add_warning_lamp(parent: Node3D, pos: Vector3, radius: float) -> StandardMaterial3D:
+	if use_v2:
+		return hardware.lamp(parent, pos, radius)
+
 	var bezel := _add_cylinder(parent, pos, radius * 1.3, 0.010, _mat_dark_iron)
 	bezel.rotation_degrees = Vector3(90.0, 0.0, 0.0)
 
@@ -878,6 +900,10 @@ func _add_toggle_switch(
 	area.get_value = get_val
 	area.get_status_text = get_txt
 
+	if use_v2:
+		hardware.toggle(area)
+		return area
+
 	var nut := _add_cylinder(area, Vector3.ZERO, 0.011, 0.010, _mat_brass)
 	nut.rotation_degrees = Vector3(90.0, 0.0, 0.0)
 
@@ -908,6 +934,10 @@ func _add_red_rocker(
 	area.get_value = get_val
 	area.get_status_text = get_txt
 
+	if use_v2:
+		hardware.rocker(area)
+		return area
+
 	_add_box(area, Vector3(0.0, 0.0, -0.002), Vector3(0.038, 0.058, 0.014), _mat_dark_iron)
 	var pivot := Node3D.new()
 	area.add_child(pivot)
@@ -928,6 +958,10 @@ func _add_push_button(
 ) -> CockpitInteractable:
 	var area := _make_interactable(parent, pos, Vector3(0.042, 0.042, 0.040), id, title, shortcut, CockpitInteractable.ControlKind.PUSH_BUTTON)
 	area.on_activate = on_click
+
+	if use_v2:
+		hardware.button(area, cap_col)
+		return area
 
 	_add_box(area, Vector3(0.0, 0.0, -0.002), Vector3(0.030, 0.030, 0.012), _mat_dark_iron)
 	var cap_mat := StandardMaterial3D.new()
@@ -958,6 +992,10 @@ func _add_rotary_knob(
 			on_step.call(1 if dy > 0.0 else -1)
 	area.get_value = get_val
 	area.get_status_text = get_txt
+
+	if use_v2:
+		hardware.dial(area)
+		return area
 
 	var base := _add_cylinder(area, Vector3(0.0, 0.0, -0.002), 0.028, 0.010, _mat_brass)
 	base.rotation_degrees = Vector3(90.0, 0.0, 0.0)
@@ -992,6 +1030,10 @@ func _add_mechanical_lever(
 	area.on_activate = func(): on_drag.call(0.25)
 	area.get_value = get_val
 	area.get_status_text = get_txt
+
+	if use_v2:
+		hardware.lever(area)
+		return area
 
 	# Slotted guide quadrant housing
 	_add_box(area, Vector3(0.0, 0.0, 0.0), Vector3(0.072, 0.165, 0.024), _mat_dark_iron)
