@@ -53,6 +53,8 @@ func _test() -> void:
 	assert(absf(pilot.position.y - held_depth) < .1)
 	# Angled stationary cockpit controls and photography remain usable.
 	var flood := pilot._cockpit.find_child("Ctrl_port_flood", true, false) as CockpitInteractable
+	pilot._toggle_panorama()
+	pilot._update_pilot_camera(1.0)
 	var old_flood := pilot.state.port_light_on
 	assert(pilot._control_at(pilot._pilot_cam.unproject_position(flood.global_position)) == flood)
 	flood.interact_click()

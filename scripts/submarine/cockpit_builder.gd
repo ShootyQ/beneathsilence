@@ -96,6 +96,21 @@ func build(sub_state: SubmarineState, focus_cb: Callable) -> void:
 		state.photo_snap_requested.connect(hardware.flash.bind("yoke_snap"))
 
 
+# Hide only the suspended instrument assembly in exploration view. Its
+# original controls, needles, backing mesh and cable geometry remain alive.
+# The pressure frame and exterior camera masks are never modified.
+func set_overhead_visible(enabled: bool) -> void:
+	var overhead := get_node_or_null("OverheadConsole") as Node3D
+	if overhead != null:
+		overhead.visible = enabled
+	if use_v2:
+		var cluster := get_node_or_null("PressureCabinV2/SuspendedCluster") as Node3D
+		if cluster == null:
+			cluster = find_child("SuspendedCluster", true, false) as Node3D
+		if cluster != null:
+			cluster.visible = enabled
+
+
 func _on_hardware_change(key: String) -> void:
 	match key:
 		"all_stop": hardware.flash("all_stop")

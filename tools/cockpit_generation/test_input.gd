@@ -24,6 +24,8 @@ func _test() -> void:
 	current_scene = world
 	var pilot := world.submarine
 	var cam := pilot._pilot_cam
+	pilot._toggle_panorama()
+	pilot._update_pilot_camera(1.0)
 	var state := pilot.state
 	var sweep := pilot._sonar._sweep_angle
 	for camera in pilot._crt_rig._cameras:

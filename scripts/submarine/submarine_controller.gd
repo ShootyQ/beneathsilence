@@ -13,6 +13,12 @@ signal recover_requested()
 const V2_EYE := Vector3(0.0, 0.01, 0.48)
 const V2_FOV := 56.0
 const V2_PITCH := -0.042
+# Forward eye position is still inside the pressure cabin, behind the bow
+# window at z=-1.26. Keep the original camera available for instruments.
+const V2_EXPLORE_EYE := Vector3(0.0, 0.066, -0.66)
+const V2_EXPLORE_FOV := 52.0
+const V2_EXPLORE_PITCH := 0.0
+var _panoramic_view := true
 const LAUNCH_DURATION: float = 1.35
 
 @export var start_active: bool = true
@@ -130,14 +136,15 @@ func _ready() -> void:
 	# Pilot first-person eye camera inside the cockpit
 	_pilot_cam = Camera3D.new()
 	_pilot_cam.name = "PilotCamera"
-	_head_pitch = V2_PITCH if use_cockpit_v2 else -0.06
+	_head_pitch = _resting_head_pitch()
 	_pilot_cam.rotation.x = _head_pitch
-	_pilot_cam.position = V2_EYE if use_cockpit_v2 else Vector3(0.0, 0.02, 0.06)
-	_pilot_cam.fov = V2_FOV if use_cockpit_v2 else 68.0
+	_pilot_cam.position = _normal_eye()
+	_pilot_cam.fov = _normal_fov()
 	_pilot_cam.near = 0.04
 	_pilot_cam.far = 420.0
 	_pilot_cam.current = true
 	add_child(_pilot_cam)
+	_update_overhead_visibility()
 
 	# Live multi-camera CRT monitor rig (4 switchable exterior cameras)
 	_monitor = _cockpit.get_node("LeftCrtConsole/CrtScreenMesh")
@@ -171,7 +178,7 @@ func _ready() -> void:
 		Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 		if _ambience != null:
 			_ambience.play()
-		_show_toast("Hold RMB and steer to drive • Release to hold angle and depth")
+		_show_toast("Hold RMB to drive • C toggles cockpit view • Release to hold angle and depth")
 	else:
 		set_active_control(false)
 
@@ -313,11 +320,12 @@ func launch_from_ship(ship: Node3D) -> void:
 	_launch_timer = LAUNCH_DURATION
 	_focus_mode = "cockpit"
 	_head_yaw = 0.0
-	_head_pitch = V2_PITCH if use_cockpit_v2 else -0.06
+	_head_pitch = _resting_head_pitch()
 	if _pilot_cam != null:
-		_pilot_cam.position = V2_EYE if use_cockpit_v2 else Vector3(0.0, 0.02, 0.06)
+		_pilot_cam.position = _normal_eye()
 		_pilot_cam.rotation = Vector3(_head_pitch, 0.0, 0.0)
-		_pilot_cam.fov = V2_FOV if use_cockpit_v2 else 68.0
+		_pilot_cam.fov = _normal_fov()
+	_update_overhead_visibility()
 
 	set_active_control(true)
 	_play_splash(-4.0)
@@ -400,6 +408,44 @@ func _on_photo_snap() -> void:
 	_sfx_snap.play()
 
 
+func _normal_eye() -> Vector3:
+	if not use_cockpit_v2:
+		return Vector3(0.0, 0.02, 0.06)
+	return V2_EXPLORE_EYE if _panoramic_view else V2_EYE
+
+
+func _normal_fov() -> float:
+	if not use_cockpit_v2:
+		return 68.0
+	return V2_EXPLORE_FOV if _panoramic_view else V2_FOV
+
+
+func _resting_head_pitch() -> float:
+	if not use_cockpit_v2:
+		return -0.06
+	return V2_EXPLORE_PITCH if _panoramic_view else V2_PITCH
+
+
+func _update_overhead_visibility() -> void:
+	if _cockpit != null:
+		_cockpit.set_overhead_visible(not (use_cockpit_v2 and _panoramic_view and _focus_mode == "cockpit"))
+
+
+func _toggle_panorama() -> void:
+	if not use_cockpit_v2:
+		return
+	# C changes the camera only, not the sub's heading, pitch or throttle.
+	# If inspecting a screen, C opens the full instrument view directly.
+	_panoramic_view = false if _focus_mode != "cockpit" else not _panoramic_view
+	_focus_mode = "cockpit"
+	_head_yaw = 0.0
+	_head_pitch = _resting_head_pitch()
+	_dragging_ctrl = null
+	_set_hovered(null)
+	_update_overhead_visibility()
+	_show_toast("PANORAMIC VIEW — C FOR INSTRUMENTS" if _panoramic_view else "FULL COCKPIT — C FOR PANORAMIC VIEW")
+
+
 func _toggle_or_set_focus(target: String) -> void:
 	if _focus_mode == target:
 		_focus_mode = "cockpit"
@@ -407,7 +453,7 @@ func _toggle_or_set_focus(target: String) -> void:
 		_focus_mode = target
 	_mouse_turn = 0.0
 	_head_yaw = 0.0
-	_head_pitch = V2_PITCH if use_cockpit_v2 else -0.06
+	_head_pitch = _resting_head_pitch()
 	_show_toast("VIEW: %s" % _focus_mode.to_upper())
 
 
@@ -417,7 +463,7 @@ func _cycle_focus_view() -> void:
 	_focus_mode = order[(idx + 1) % order.size()]
 	_mouse_turn = 0.0
 	_head_yaw = 0.0
-	_head_pitch = V2_PITCH if use_cockpit_v2 else -0.06
+	_head_pitch = _resting_head_pitch()
 	_show_toast("VIEW: %s" % _focus_mode.to_upper())
 
 
@@ -442,7 +488,7 @@ func _unhandled_input(event: InputEvent) -> void:
 					_crosshair_dot.visible = _crosshair_mode
 				_mouse_turn = 0.0
 				_head_yaw = 0.0
-				_head_pitch = V2_PITCH if use_cockpit_v2 else -0.06
+				_head_pitch = _resting_head_pitch()
 				_show_toast(("MOUSE STEERING" if assisted_piloting else "CROSSHAIR LOOK MODE") if _crosshair_mode else "FREE CURSOR MODE (HOLD RMB TO DRIVE)")
 			KEY_ESCAPE:
 				if assisted_piloting and _rmb_looking:
@@ -454,6 +500,8 @@ func _unhandled_input(event: InputEvent) -> void:
 					Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 					if _crosshair_dot != null:
 						_crosshair_dot.visible = false
+			KEY_C:
+				_toggle_panorama()
 			KEY_V:
 				_cycle_focus_view()
 			KEY_L:
@@ -541,7 +589,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_mouse_turn = clampf(_mouse_turn - mm.relative.x * .0032, -.65, .65)
 			_aim_pitch = clampf(_aim_pitch - mm.relative.y * .0028, -MAX_ASSIST_PITCH, MAX_ASSIST_PITCH)
 			_head_yaw = 0.0
-			_head_pitch = V2_PITCH if use_cockpit_v2 else -0.06
+			_head_pitch = _resting_head_pitch()
 		elif _crosshair_mode or _rmb_looking:
 			if _focus_mode != "cockpit":
 				_focus_mode = "cockpit"
@@ -562,7 +610,7 @@ func _set_right_mouse(pressed: bool) -> void:
 		_dragging_ctrl = null
 		_focus_mode = "cockpit"
 		_head_yaw = 0.0
-		_head_pitch = V2_PITCH if use_cockpit_v2 else -0.06
+		_head_pitch = _resting_head_pitch()
 		Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
 	else:
 		_capture_observation_pitch()
@@ -1054,6 +1102,7 @@ func _update_pilot_camera(delta: float) -> void:
 	var target_rot: Vector3
 	var target_fov: float
 
+	_update_overhead_visibility()
 	_crt_rig.set_inspecting(_focus_mode == "crt")
 	match _focus_mode:
 		"crt":
@@ -1077,9 +1126,9 @@ func _update_pilot_camera(delta: float) -> void:
 		_:
 			# Subtle underwater motion sway adds immersion without nausea
 			var bob: float = sin(Time.get_ticks_msec() * 0.0014) * 0.005
-			target_pos = (V2_EYE if use_cockpit_v2 else Vector3(0.0, 0.02, 0.06)) + Vector3.UP * bob
+			target_pos = (_normal_eye()) + Vector3.UP * bob
 			target_rot = Vector3(_head_pitch, _head_yaw, 0.0)
-			target_fov = V2_FOV if use_cockpit_v2 else 68.0
+			target_fov = _normal_fov()
 
 	var t: float = clampf(delta * 9.0, 0.0, 1.0)
 	_pilot_cam.position = _pilot_cam.position.lerp(target_pos, t)
@@ -1316,7 +1365,7 @@ func _build_hud() -> void:
 func _update_hint_text() -> void:
 	if _hints_label == null:
 		return
-	_hints_label.text = ("Hold RMB + Mouse to Drive • Release to Hold View • Q/E Dive/Rise • V Focus • F8 Manual • H Hide" if assisted_piloting else "W/S Throttle • A/D Turn • Q/E Ballast • Tab Aim • RMB Look • V Focus • F8 Assist • H Hide")
+	_hints_label.text = ("Hold RMB + Mouse to Drive • Release to Hold View • Q/E Dive/Rise • C Cockpit • V Focus • F8 Manual • H Hide" if assisted_piloting else "W/S Throttle • A/D Turn • Q/E Ballast • Tab Aim • RMB Look • C Cockpit • V Focus • F8 Assist • H Hide")
 
 
 func _make_panel() -> PanelContainer:
