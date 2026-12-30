@@ -128,7 +128,8 @@ def configure_water_ocean(actor_sub):
             try_set_prop(zone, "b_half_resolution", False)
             log("Spawned OceanWaterZone (20 km x 20 km)")
 
-    ocean = actor_sub.spawn_actor_from_class(ocean_cls, unreal.Vector(0.0, 0.0, 0.0), unreal.Rotator(0.0, 0.0, 0.0))
+    # Offset WaterBodyOcean's default island spline center 3 km away so (0,0,0) is pure deep open ocean
+    ocean = actor_sub.spawn_actor_from_class(ocean_cls, unreal.Vector(300000.0, 300000.0, 0.0), unreal.Rotator(0.0, 0.0, 0.0))
     if ocean is None:
         warn("Failed to spawn WaterBodyOcean.")
         return None
@@ -325,7 +326,18 @@ def build_ocean_level():
     except Exception as exc:
         warn(f"Could not save EditorStartupMap automatically: {exc}")
 
+    summary = (
+        f"Phase 1 Ocean Level Ready!\n\n"
+        f"Map saved: {MAP_PATH}\n"
+        f"Ship Mesh: {ship_mesh.get_name() if ship_mesh else 'Not imported (check Output Log)'}\n"
+        f"Diesel Audio: {diesel_sound.get_name() if diesel_sound else 'Not imported (check Output Log)'}\n\n"
+        f"Press Alt + P (Play) to pilot R/V Savvy!"
+    )
     log("=== Phase 1 Setup Complete! Press Alt+P (Play) to pilot R/V Savvy on the Unreal 5.9 Ocean! ===")
+    try:
+        unreal.EditorDialog.show_message("Beneath the Silence — Phase 1 Ready", summary, unreal.AppMsgType.OK)
+    except Exception:
+        pass
 
 
 if __name__ == "__main__":

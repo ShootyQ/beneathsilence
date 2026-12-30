@@ -128,6 +128,27 @@ void AResearchShip::BeginPlay()
 		CameraBoom->SetWorldRotation(FRotator(OrbitPitchDeg, OrbitYawDeg, 0.0f));
 	}
 
+	if (ShipMesh && !ShipMesh->GetStaticMesh())
+	{
+		static const TCHAR* DefaultShipMeshPaths[] = {
+			TEXT("/Game/Assets/Ship/the_savvy_research.the_savvy_research"),
+			TEXT("/Game/Assets/Ship/SM_the_savvy_research.SM_the_savvy_research")
+		};
+		for (const TCHAR* MeshPath : DefaultShipMeshPaths)
+		{
+			if (UStaticMesh* LoadedMesh = LoadObject<UStaticMesh>(nullptr, MeshPath))
+			{
+				ShipMesh->SetStaticMesh(LoadedMesh);
+				break;
+			}
+		}
+	}
+
+	if (!DieselLoopSound)
+	{
+		DieselLoopSound = LoadObject<USoundBase>(nullptr, TEXT("/Game/Assets/Audio/Ship/ship_diesel_idle_loop.ship_diesel_idle_loop"));
+	}
+
 	if (DieselLoopSound && DieselAudioComponent)
 	{
 		DieselAudioComponent->SetSound(DieselLoopSound);
@@ -339,16 +360,26 @@ void AResearchShip::UpdateBuoyancy(float DeltaTime)
 
 	// Second-order damped spring integration for authentic heavy-hull inertia
 	const float HeaveAcc = (TargetHeaveCm - CurrentHeaveCm) * HeaveStiffness - HeaveVelCmS * HeaveDamping;
-	HeaveVelCmS += HeaveAcc * DeltaTime;
+	HeaveVelCmS = FMath::Clamp(HeaveVelCmS + HeaveAcc * DeltaTime, -4000.0f, 4000.0f);
 	CurrentHeaveCm += HeaveVelCmS * DeltaTime;
 
 	const float PitchAcc = (TargetPitchDeg - CurrentPitchDeg) * PitchStiffness - PitchVelDegS * PitchDamping;
-	PitchVelDegS += PitchAcc * DeltaTime;
-	CurrentPitchDeg += PitchVelDegS * DeltaTime;
+	PitchVelDegS = FMath::Clamp(PitchVelDegS + PitchAcc * DeltaTime, -120.0f, 120.0f);
+	CurrentPitchDeg = FMath::Clamp(CurrentPitchDeg + PitchVelDegS * DeltaTime, -MaxPitchDeg * 1.5f, MaxPitchDeg * 1.5f);
 
 	const float RollAcc = (TargetRollDeg - CurrentRollDeg) * RollStiffness - RollVelDegS * RollDamping;
-	RollVelDegS += RollAcc * DeltaTime;
-	CurrentRollDeg += RollVelDegS * DeltaTime;
+	RollVelDegS = FMath::Clamp(RollVelDegS + RollAcc * DeltaTime, -120.0f, 120.0f);
+	CurrentRollDeg = FMath::Clamp(CurrentRollDeg + RollVelDegS * DeltaTime, -MaxRollDeg * 1.5f, MaxRollDeg * 1.5f);
+
+	if (!FMath::IsFinite(CurrentHeaveCm) || !FMath::IsFinite(CurrentPitchDeg) || !FMath::IsFinite(CurrentRollDeg))
+	{
+		CurrentHeaveCm = 0.0f;
+		HeaveVelCmS = 0.0f;
+		CurrentPitchDeg = 0.0f;
+		PitchVelDegS = 0.0f;
+		CurrentRollDeg = 0.0f;
+		RollVelDegS = 0.0f;
+	}
 
 	FVector Loc = GetActorLocation();
 	Loc.Z = CurrentHeaveCm;

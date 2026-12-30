@@ -151,15 +151,23 @@ FOceanWaveSampler::FSampleResult FOceanWaveSampler::SampleSurfaceHeight(const UW
 		return Result;
 	}
 
+	auto IsSaneHeight = [](float Z) -> bool
+	{
+		return FMath::IsFinite(Z) && FMath::Abs(Z) < 1.0e7f;
+	};
+
 	if (UWaterSubsystem* WaterSubsystem = UWaterSubsystem::GetWaterSubsystem(World))
 	{
-		const float BaseZ = WaterSubsystem->GetOceanTotalHeight();
-		const float WaterTime = WaterSubsystem->GetWaterTimeSeconds();
+		const UWaterBodyComponent* OceanComp = WaterSubsystem->GetOceanBodyComponent().Get();
+		const float RawBaseZ = OceanComp ? WaterSubsystem->GetOceanTotalHeight() : 0.0f;
+		const float BaseZ = IsSaneHeight(RawBaseZ) ? RawBaseZ : 0.0f;
+		const float RawTime = WaterSubsystem->GetWaterTimeSeconds();
+		const float WaterTime = FMath::IsFinite(RawTime) ? RawTime : World->GetTimeSeconds();
 
-		if (const UWaterBodyComponent* OceanComp = WaterSubsystem->GetOceanBodyComponent().Get())
+		if (OceanComp)
 		{
 			float LiveZ = BaseZ;
-			if (BeneathOceanDetail::TrySampleWaterBodyComponent(OceanComp, BaseZ, WaterTime, WorldLocation, LiveZ))
+			if (BeneathOceanDetail::TrySampleWaterBodyComponent(OceanComp, BaseZ, WaterTime, WorldLocation, LiveZ) && IsSaneHeight(LiveZ))
 			{
 				Result.SurfaceZ = LiveZ;
 				Result.bFromWaterPlugin = true;
