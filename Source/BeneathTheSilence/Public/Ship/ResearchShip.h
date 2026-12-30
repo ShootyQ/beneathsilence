@@ -6,6 +6,7 @@
 #include "Ocean/OceanWaveSampler.h"
 #include "ResearchShip.generated.h"
 
+class ASubmarinePawn;
 class UAudioComponent;
 class UCameraComponent;
 class UInputAction;
@@ -32,7 +33,7 @@ enum class EOceanMoodPreset : uint8
  * 6-DOF sub-stepped rigid-body hydrodynamic hull simulator (12 Archimedes
  * buoyancy cells, real mass/inertia tensor, directional keel drag, metacentric
  * righting moment, propeller/rudder forces, and bow wave-slam feedback),
- * plus live UE 5.9 WaterBodyOcean sea-state and atmosphere controls.
+ * horizon-stabilized cinema camera, and stern submarine launch/recovery (F9).
  */
 UCLASS(Blueprintable)
 class BENEATHTHESILENCE_API AResearchShip : public APawn
@@ -44,12 +45,23 @@ public:
 
 	virtual void Tick(float DeltaTime) override;
 	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
+	virtual void PossessedBy(AController* NewController) override;
 
 	UFUNCTION(BlueprintCallable, Category = "Ship|Audio")
 	void SetDieselLoopSound(USoundBase* NewSound);
 
 	UFUNCTION(BlueprintCallable, Category = "Ship|Mesh")
 	void SetShipStaticMesh(UStaticMesh* NewMesh);
+
+	/** Launches Cockpit 07 v2 off R/V Savvy's stern A-frame and transfers player control. */
+	UFUNCTION(BlueprintCallable, Category = "Ship|Submarine")
+	void LaunchSubmarine();
+
+	/** Called by ASubmarinePawn when recovering back aboard R/V Savvy. */
+	void OnSubmarineRecovered();
+
+	/** Re-applies current surface weather/fog/sun lighting (used when surfacing from sub). */
+	void RestoreSurfaceAtmosphere();
 
 	// --- Live Ocean & Atmosphere Controls ---
 
@@ -122,6 +134,8 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Ship|Telemetry")
 	float GetEstimatedWaveHeightMeters() const { return FOceanWaveSampler::GetEstimatedSignificantWaveHeightMeters(OceanParams); }
+
+	const FOceanWaveParams& GetOceanWaveParams() const { return OceanParams; }
 
 	EOceanSeaState GetSeaState() const { return OceanParams.SeaState; }
 	float GetWaveHeightScale() const { return OceanParams.WaveHeightScale; }
@@ -309,6 +323,12 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UInputAction> IA_SeaState6;
 
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> IA_LaunchSub;
+
+	UPROPERTY(Transient)
+	TWeakObjectPtr<ASubmarinePawn> SpawnedSubmarine;
+
 	// Live Ocean & Atmosphere state
 	FOceanWaveParams OceanParams;
 	float CurrentFogDensity = 0.007f;
@@ -336,14 +356,16 @@ private:
 	float CurrentRollDeg = 0.0f;
 	float SubmergedHullFraction = 0.5f;
 	float CurrentBowSlamG = 0.0f;
-	float CameraSlamOffsetCm = 0.0f;
 	bool bBowWasAirborne = false;
 	bool bLastSampleFromWaterPlugin = false;
 	bool bSyncedInitialWaves = false;
 
-	// Orbit camera state
-	float OrbitYawDeg = -145.0f;
-	float OrbitPitchDeg = -16.0f;
+	// Horizon-stabilized orbit camera state (decoupled from ship roll, pitch & wave slam)
+	FVector StabilizedCameraAnchorCm = FVector(0.0f, 0.0f, 520.0f);
+	float TargetOrbitYawDeg = -145.0f;
+	float TargetOrbitPitchDeg = -16.0f;
+	float CurrentOrbitYawDeg = -145.0f;
+	float CurrentOrbitPitchDeg = -16.0f;
 	float TargetArmLengthCm = 4600.0f;
 
 	bool bShowHud = true;

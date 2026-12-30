@@ -6,11 +6,12 @@
 #include "Widgets/SCompoundWidget.h"
 
 class APlayerController;
+class ASubmarinePawn;
 
 /**
  * Sleek translucent maritime Slate overlay allowing live control of UE 5.9's
  * WaterBodyOcean sea state, wave height scale, wind angle, weather/fog/sun,
- * and R/V Savvy's physical displacement mass, keel ballast, and draft.
+ * R/V Savvy's physical displacement mass/ballast/draft, and F9 Sub Launch/Recovery.
  */
 class BENEATHTHESILENCE_API SOceanControlPanel : public SCompoundWidget
 {
@@ -23,6 +24,7 @@ public:
 
 private:
 	AResearchShip* GetShip() const;
+	ASubmarinePawn* GetSubmarine() const;
 	EVisibility GetRootVisibility() const;
 	EVisibility GetBodyVisibility() const;
 

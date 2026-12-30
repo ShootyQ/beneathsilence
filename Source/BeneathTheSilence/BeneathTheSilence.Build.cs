@@ -16,7 +16,8 @@ public class BeneathTheSilence : ModuleRules
 			"EnhancedInput",
 			"Water",
 			"Slate",
-			"SlateCore"
+			"SlateCore",
+			"AssetRegistry"
 		});
 
 		PrivateDependencyModuleNames.AddRange(new string[]

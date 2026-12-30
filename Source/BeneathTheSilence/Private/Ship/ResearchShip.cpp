@@ -1,6 +1,7 @@
 #include "Ship/ResearchShip.h"
 
 #include "Ocean/OceanWaveSampler.h"
+#include "Submarine/SubmarinePawn.h"
 
 #include "Camera/CameraComponent.h"
 #include "Components/AudioComponent.h"
@@ -34,25 +35,17 @@ namespace
 		bool bIsBowCell;
 	};
 
-	// 12-cell hull geometry approximating R/V Savvy's 36.3 m x 8.3 m displacement hull
-	// (narrower flared bow, full midships bilges, wide working transom)
 	static const FHullBuoyancyCell HullCells[12] = {
-		// Bow flare (port & starboard)
 		{ FVector( 14.8f, -1.65f, -1.65f), 0.055f, 3.2f, true  },
 		{ FVector( 14.8f,  1.65f, -1.65f), 0.055f, 3.2f, true  },
-		// Forebody shoulders
 		{ FVector(  9.2f, -3.15f, -1.80f), 0.088f, 3.4f, false },
 		{ FVector(  9.2f,  3.15f, -1.80f), 0.088f, 3.4f, false },
-		// Forward midships
 		{ FVector(  3.2f, -3.65f, -1.90f), 0.105f, 3.5f, false },
 		{ FVector(  3.2f,  3.65f, -1.90f), 0.105f, 3.5f, false },
-		// Aft midships
 		{ FVector( -3.2f, -3.70f, -1.90f), 0.105f, 3.5f, false },
 		{ FVector( -3.2f,  3.70f, -1.90f), 0.105f, 3.5f, false },
-		// Stern quarters
 		{ FVector( -9.4f, -3.55f, -1.80f), 0.085f, 3.3f, false },
 		{ FVector( -9.4f,  3.55f, -1.80f), 0.085f, 3.3f, false },
-		// Transom / A-frame stern
 		{ FVector(-14.6f, -3.10f, -1.60f), 0.062f, 3.0f, false },
 		{ FVector(-14.6f,  3.10f, -1.60f), 0.062f, 3.0f, false }
 	};
@@ -82,24 +75,25 @@ AResearchShip::AResearchShip()
 	ShipMesh->SetCollisionProfileName(TEXT("BlockAllDynamic"));
 	ShipMesh->SetCastShadow(true);
 
+	// Horizon-stabilized world-space camera boom: completely decoupled from ship pitch, roll & wave slams!
 	CameraBoom = CreateDefaultSubobject<USpringArmComponent>(TEXT("CameraBoom"));
 	CameraBoom->SetupAttachment(RootPivot);
-	CameraBoom->SetRelativeLocation(FVector(0.0f, 0.0f, 520.0f));
+	CameraBoom->SetUsingAbsoluteLocation(true);
+	CameraBoom->SetUsingAbsoluteRotation(true);
 	CameraBoom->TargetArmLength = TargetArmLengthCm;
 	CameraBoom->bDoCollisionTest = false;
 	CameraBoom->bUsePawnControlRotation = false;
 	CameraBoom->bInheritPitch = false;
 	CameraBoom->bInheritRoll = false;
 	CameraBoom->bInheritYaw = false;
-	CameraBoom->bEnableCameraLag = true;
-	CameraBoom->CameraLagSpeed = 4.2f;
-	CameraBoom->bEnableCameraRotationLag = true;
-	CameraBoom->CameraRotationLagSpeed = 7.0f;
-	CameraBoom->SetWorldRotation(FRotator(OrbitPitchDeg, OrbitYawDeg, 0.0f));
+	CameraBoom->bEnableCameraLag = false;
+	CameraBoom->bEnableCameraRotationLag = false;
 
 	OrbitCamera = CreateDefaultSubobject<UCameraComponent>(TEXT("OrbitCamera"));
 	OrbitCamera->SetupAttachment(CameraBoom, USpringArmComponent::SocketName);
-	OrbitCamera->FieldOfView = 60.0f;
+	OrbitCamera->FieldOfView = 58.0f;
+
+	CameraOrbitSensitivity = 1.25f;
 
 	DieselAudioComponent = CreateDefaultSubobject<UAudioComponent>(TEXT("DieselAudioComponent"));
 	DieselAudioComponent->SetupAttachment(ModelPivot);
@@ -146,6 +140,10 @@ void AResearchShip::BeginPlay()
 	LinearVelMS = FVector::ZeroVector;
 	AngularVelLocalRad = FVector::ZeroVector;
 
+	StabilizedCameraAnchorCm = FVector(GetActorLocation().X, GetActorLocation().Y, GetActorLocation().Z + 460.0f);
+	CurrentOrbitYawDeg = TargetOrbitYawDeg;
+	CurrentOrbitPitchDeg = TargetOrbitPitchDeg;
+
 	if (ModelPivot)
 	{
 		ModelPivot->SetRelativeLocation(FVector(0.0f, 0.0f, WaterlineOffsetCm));
@@ -154,8 +152,11 @@ void AResearchShip::BeginPlay()
 
 	if (CameraBoom)
 	{
+		CameraBoom->SetUsingAbsoluteLocation(true);
+		CameraBoom->SetUsingAbsoluteRotation(true);
+		CameraBoom->SetWorldLocation(StabilizedCameraAnchorCm);
+		CameraBoom->SetWorldRotation(FRotator(CurrentOrbitPitchDeg, CurrentOrbitYawDeg, 0.0f));
 		CameraBoom->TargetArmLength = TargetArmLengthCm;
-		CameraBoom->SetWorldRotation(FRotator(OrbitPitchDeg, OrbitYawDeg, 0.0f));
 	}
 
 	if (ShipMesh && !ShipMesh->GetStaticMesh())
@@ -192,6 +193,12 @@ void AResearchShip::BeginPlay()
 	SyncOceanWavesToWorld();
 }
 
+void AResearchShip::PossessedBy(AController* NewController)
+{
+	Super::PossessedBy(NewController);
+	RegisterInputContext();
+}
+
 void AResearchShip::BuildRuntimeInputMappings()
 {
 	if (RuntimeMappingContext)
@@ -224,6 +231,7 @@ void AResearchShip::BuildRuntimeInputMappings()
 	IA_SeaState4 = CreateAction(TEXT("IA_SeaState4"), EInputActionValueType::Boolean);
 	IA_SeaState5 = CreateAction(TEXT("IA_SeaState5"), EInputActionValueType::Boolean);
 	IA_SeaState6 = CreateAction(TEXT("IA_SeaState6"), EInputActionValueType::Boolean);
+	IA_LaunchSub = CreateAction(TEXT("IA_LaunchSubmarine"), EInputActionValueType::Boolean);
 
 	auto AddNegatedKey = [this](UInputAction* Action, FKey Key)
 	{
@@ -249,6 +257,7 @@ void AResearchShip::BuildRuntimeInputMappings()
 	RuntimeMappingContext->MapKey(IA_TogglePanel, EKeys::Tab);
 	RuntimeMappingContext->MapKey(IA_WaveDown, EKeys::LeftBracket);
 	RuntimeMappingContext->MapKey(IA_WaveUp, EKeys::RightBracket);
+	RuntimeMappingContext->MapKey(IA_LaunchSub, EKeys::F9);
 
 	RuntimeMappingContext->MapKey(IA_SeaState1, EKeys::One);
 	RuntimeMappingContext->MapKey(IA_SeaState2, EKeys::Two);
@@ -268,6 +277,7 @@ void AResearchShip::RegisterInputContext()
 		{
 			if (UEnhancedInputLocalPlayerSubsystem* InputSubsystem = LocalPlayer->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>())
 			{
+				InputSubsystem->ClearAllMappings();
 				InputSubsystem->AddMappingContext(RuntimeMappingContext, 0);
 			}
 		}
@@ -293,6 +303,7 @@ void AResearchShip::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 		EnhancedInput->BindAction(IA_TogglePanel, ETriggerEvent::Started, this, &AResearchShip::OnTogglePanelInput);
 		EnhancedInput->BindAction(IA_WaveDown, ETriggerEvent::Started, this, &AResearchShip::OnWaveScaleDownInput);
 		EnhancedInput->BindAction(IA_WaveUp, ETriggerEvent::Started, this, &AResearchShip::OnWaveScaleUpInput);
+		EnhancedInput->BindAction(IA_LaunchSub, ETriggerEvent::Started, this, &AResearchShip::LaunchSubmarine);
 
 		EnhancedInput->BindAction(IA_SeaState1, ETriggerEvent::Started, this, &AResearchShip::OnSelectSeaStateHotkey<EOceanSeaState::GlassyCalm>);
 		EnhancedInput->BindAction(IA_SeaState2, ETriggerEvent::Started, this, &AResearchShip::OnSelectSeaStateHotkey<EOceanSeaState::GentleBreeze>);
@@ -301,6 +312,56 @@ void AResearchShip::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 		EnhancedInput->BindAction(IA_SeaState5, ETriggerEvent::Started, this, &AResearchShip::OnSelectSeaStateHotkey<EOceanSeaState::AtlanticGale>);
 		EnhancedInput->BindAction(IA_SeaState6, ETriggerEvent::Started, this, &AResearchShip::OnSelectSeaStateHotkey<EOceanSeaState::RogueStorm>);
 	}
+}
+
+void AResearchShip::LaunchSubmarine()
+{
+	UWorld* World = GetWorld();
+	APlayerController* PC = Cast<APlayerController>(GetController());
+	if (!World || !PC)
+	{
+		return;
+	}
+
+	// Bring ship to a gentle station-keeping idle during sub operations
+	Throttle = 0.0f;
+	Rudder = 0.0f;
+
+	// Compute launch point 23 m astern of R/V Savvy's stern A-frame, 4.2 m above current sea level
+	const FRotator FlatYaw(0.0f, ShipQuat.Rotator().Yaw, 0.0f);
+	const FVector ForwardXY = FlatYaw.Vector();
+	const FVector SternDropXY = GetActorLocation() - ForwardXY * 2300.0f;
+	const FOceanWaveSampler::FSampleResult WaveSample = FOceanWaveSampler::SampleSurfaceHeight(World, SternDropXY, OceanParams);
+	const FVector StartLocation(SternDropXY.X, SternDropXY.Y, WaveSample.SurfaceZ + 420.0f);
+	const FVector WaterTargetLocation(SternDropXY.X, SternDropXY.Y, WaveSample.SurfaceZ + 55.0f);
+
+	// Sub faces away from stern so pilot looks out over open ocean (and can turn back to see R/V Savvy!)
+	const FRotator LaunchYaw(0.0f, FRotator::NormalizeAxis(FlatYaw.Yaw + 180.0f), 0.0f);
+
+	ASubmarinePawn* Sub = SpawnedSubmarine.Get();
+	if (!Sub || !IsValid(Sub))
+	{
+		FActorSpawnParameters SpawnParams;
+		SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		Sub = World->SpawnActor<ASubmarinePawn>(ASubmarinePawn::StaticClass(), StartLocation, LaunchYaw, SpawnParams);
+		SpawnedSubmarine = Sub;
+	}
+
+	if (Sub)
+	{
+		Sub->BeginSternLaunch(this, StartLocation, WaterTargetLocation, LaunchYaw);
+		PC->Possess(Sub);
+	}
+}
+
+void AResearchShip::OnSubmarineRecovered()
+{
+	RestoreSurfaceAtmosphere();
+}
+
+void AResearchShip::RestoreSurfaceAtmosphere()
+{
+	ApplySunAndFogToWorld();
 }
 
 void AResearchShip::OnThrottleInput(const FInputActionValue& Value)
@@ -327,8 +388,8 @@ void AResearchShip::OnOrbitLookInput(const FInputActionValue& Value)
 	}
 
 	const FVector2D LookDelta = Value.Get<FVector2D>();
-	OrbitYawDeg = FRotator::NormalizeAxis(OrbitYawDeg + LookDelta.X * CameraOrbitSensitivity);
-	OrbitPitchDeg = FMath::Clamp(OrbitPitchDeg + LookDelta.Y * CameraOrbitSensitivity, -74.0f, -3.0f);
+	TargetOrbitYawDeg = FRotator::NormalizeAxis(TargetOrbitYawDeg + LookDelta.X * CameraOrbitSensitivity);
+	TargetOrbitPitchDeg = FMath::Clamp(TargetOrbitPitchDeg + LookDelta.Y * CameraOrbitSensitivity, -70.0f, -4.5f);
 }
 
 void AResearchShip::OnZoomInput(const FInputActionValue& Value)
@@ -368,15 +429,23 @@ void AResearchShip::Tick(float DeltaTime)
 
 	const float ClampedDt = FMath::Min(DeltaTime, 0.05f);
 
-	if (FMath::Abs(ThrottleInputFrame) > 0.01f)
+	// Only accept helm input while player is aboard R/V Savvy
+	if (IsPlayerControlled())
 	{
-		Throttle = FMath::Clamp(Throttle + ThrottleInputFrame * ThrottleRate * ClampedDt, -0.50f, 1.0f);
+		if (FMath::Abs(ThrottleInputFrame) > 0.01f)
+		{
+			Throttle = FMath::Clamp(Throttle + ThrottleInputFrame * ThrottleRate * ClampedDt, -0.50f, 1.0f);
+		}
+		Rudder = FMath::Lerp(Rudder, SteerInputFrame, FMath::Clamp(RudderResponse * ClampedDt, 0.0f, 1.0f));
 	}
-	Rudder = FMath::Lerp(Rudder, SteerInputFrame, FMath::Clamp(RudderResponse * ClampedDt, 0.0f, 1.0f));
+	else
+	{
+		Throttle = FMath::FInterpTo(Throttle, 0.0f, ClampedDt, 1.5f);
+		Rudder = FMath::FInterpTo(Rudder, 0.0f, ClampedDt, 2.0f);
+	}
 	ThrottleInputFrame = 0.0f;
 	SteerInputFrame = 0.0f;
 
-	// Sub-stepped 6-DOF rigid-body maritime integration (4 substeps = rock-solid even in 6 m storm rollers)
 	constexpr int32 NumSubsteps = 4;
 	const float SubDt = ClampedDt / static_cast<float>(NumSubsteps);
 	for (int32 Step = 0; Step < NumSubsteps; ++Step)
@@ -385,10 +454,9 @@ void AResearchShip::Tick(float DeltaTime)
 	}
 
 	CurrentBowSlamG = FMath::FInterpTo(CurrentBowSlamG, 0.0f, ClampedDt, 2.8f);
-	CameraSlamOffsetCm = FMath::FInterpTo(CameraSlamOffsetCm, 0.0f, ClampedDt, 5.5f);
 
-	// Apply rigid-body transform to Unreal Actor (cm)
-	SetActorLocationAndRotation(ShipPosM * 100.0f, ShipQuat);
+	const FVector NewWorldLocCm = ShipPosM * 100.0f;
+	SetActorLocationAndRotation(NewWorldLocCm, ShipQuat);
 
 	const FRotator CurrentRot = ShipQuat.Rotator();
 	CurrentPitchDeg = CurrentRot.Pitch;
@@ -397,11 +465,23 @@ void AResearchShip::Tick(float DeltaTime)
 
 	UpdateDieselAudio(ClampedDt);
 
+	// Horizon-stabilized cinema camera:
+	// Tracks ship X/Y smoothly and uses ultra-gentle low-pass mean height on Z so the horizon
+	// stays rock-steady while R/V Savvy pitches, rolls, and plunges dramatically in front of you!
 	if (CameraBoom)
 	{
-		CameraBoom->TargetArmLength = FMath::FInterpTo(CameraBoom->TargetArmLength, TargetArmLengthCm, ClampedDt, 7.5f);
-		CameraBoom->SetRelativeLocation(FVector(0.0f, 0.0f, 520.0f + CameraSlamOffsetCm));
-		CameraBoom->SetWorldRotation(FRotator(OrbitPitchDeg, OrbitYawDeg, 0.0f));
+		StabilizedCameraAnchorCm.X = FMath::FInterpTo(StabilizedCameraAnchorCm.X, NewWorldLocCm.X, ClampedDt, 5.5f);
+		StabilizedCameraAnchorCm.Y = FMath::FInterpTo(StabilizedCameraAnchorCm.Y, NewWorldLocCm.Y, ClampedDt, 5.5f);
+		const float TargetMeanZCm = FMath::Clamp(NewWorldLocCm.Z * 0.28f, -120.0f, 220.0f) + 460.0f;
+		StabilizedCameraAnchorCm.Z = FMath::FInterpTo(StabilizedCameraAnchorCm.Z, TargetMeanZCm, ClampedDt, 0.90f);
+
+		const float YawDelta = FMath::FindDeltaAngleDegrees(CurrentOrbitYawDeg, TargetOrbitYawDeg);
+		CurrentOrbitYawDeg = FRotator::NormalizeAxis(CurrentOrbitYawDeg + YawDelta * FMath::Clamp(ClampedDt * 9.0f, 0.0f, 1.0f));
+		CurrentOrbitPitchDeg = FMath::FInterpTo(CurrentOrbitPitchDeg, TargetOrbitPitchDeg, ClampedDt, 9.0f);
+
+		CameraBoom->SetWorldLocation(StabilizedCameraAnchorCm);
+		CameraBoom->SetWorldRotation(FRotator(CurrentOrbitPitchDeg, CurrentOrbitYawDeg, 0.0f));
+		CameraBoom->TargetArmLength = FMath::FInterpTo(CameraBoom->TargetArmLength, TargetArmLengthCm, ClampedDt, 7.0f);
 	}
 }
 
@@ -416,19 +496,15 @@ void AResearchShip::StepRigidBodyHydrodynamics(float SubDt)
 	const float MassKg = FMath::Clamp(VesselMassTonnes, 100.0f, 1500.0f) * 1000.0f;
 	const float RefMassKg = ReferenceDisplacementTonnes * 1000.0f;
 
-	// Rotational inertia tensor (kg * m^2) including hydrodynamic added mass
 	const float InertiaRoll = MassKg * (HullBeamM * HullBeamM + HullDepthM * HullDepthM) / 12.0f * 1.65f;
 	const float InertiaPitch = MassKg * (HullLengthM * HullLengthM + HullDepthM * HullDepthM) / 12.0f * 1.85f;
 	const float InertiaYaw = MassKg * (HullLengthM * HullLengthM + HullBeamM * HullBeamM) / 12.0f * 1.55f;
 
-	// Low center of gravity (weighted keel ballast below hull origin)
 	const FVector CoGLocalM(0.0f, 0.0f, -1.55f * FMath::Clamp(KeelStability, 0.35f, 2.5f));
 
-	FVector TotalForceWorld(0.0f, 0.0f, -MassKg * GravityMS2); // True vessel weight!
+	FVector TotalForceWorld(0.0f, 0.0f, -MassKg * GravityMS2);
 	FVector TotalTorqueLocal = FVector::ZeroVector;
 
-	// Total equilibrium buoyancy calibrated to ReferenceDisplacementTonnes at half cell depth,
-	// so changing VesselMassTonnes genuinely changes hull draft, sink depth, and inertia!
 	const float FullHullBuoyancyN = RefMassKg * GravityMS2 * 2.15f;
 
 	float SubmergedWeightSum = 0.0f;
@@ -447,18 +523,15 @@ void AResearchShip::StepRigidBodyHydrodynamics(float SubDt)
 
 		if (SubmersionM <= 0.0f)
 		{
-			continue; // Cell is airborne over a steep wave trough -> zero buoyancy, gravity pulls it down!
+			continue;
 		}
 
-		// Smooth flare reserve buoyancy when deeply buried under steep storm crests
 		const float SubFraction = FMath::Clamp(SubmersionM / FMath::Max(Cell.CellDepthM, 0.5f), 0.0f, 1.45f);
 		SubmergedWeightSum += Cell.VolumeWeight * FMath::Min(SubFraction, 1.0f);
 
-		// 1. Archimedes upward buoyant force
 		const float BuoyancyN = FullHullBuoyancyN * Cell.VolumeWeight * SubFraction;
 		FVector CellForceWorld(0.0f, 0.0f, BuoyancyN);
 
-		// 2. Point velocity of this hull section relative to ocean water
 		const FVector LeverLocal = Cell.LocalPosM - CoGLocalM;
 		const FVector LocalPointVel = ShipQuat.UnrotateVector(LinearVelMS) + FVector::CrossProduct(AngularVelLocalRad, LeverLocal);
 
@@ -471,18 +544,14 @@ void AResearchShip::StepRigidBodyHydrodynamics(float SubDt)
 			}
 		}
 
-		// 3. Directional hydrodynamic drag (low surge drag, high lateral keel drag, strong vertical wave radiation damping)
 		const float DragScale = Cell.VolumeWeight * FMath::Clamp(SubFraction, 0.15f, 1.25f) * (MassKg / RefMassKg);
 		const float DragX = -(24000.0f * LocalPointVel.X + 4600.0f * LocalPointVel.X * FMath::Abs(LocalPointVel.X)) * DragScale;
 		const float DragY = -(195000.0f * LocalPointVel.Y + 42000.0f * LocalPointVel.Y * FMath::Abs(LocalPointVel.Y)) * DragScale;
 
-		// Asymmetric vertical slam resistance (water resists downward entry harder than rising)
 		const float SlamBoost = (LocalPointVel.Z < 0.0f) ? 1.45f : 1.0f;
 		const float DragZ = -(210000.0f * LocalPointVel.Z + 52000.0f * LocalPointVel.Z * FMath::Abs(LocalPointVel.Z)) * DragScale * SlamBoost;
 
-		const FVector CellDragWorld = ShipQuat.RotateVector(FVector(DragX, DragY, DragZ));
-		CellForceWorld += CellDragWorld;
-
+		CellForceWorld += ShipQuat.RotateVector(FVector(DragX, DragY, DragZ));
 		TotalForceWorld += CellForceWorld;
 
 		const FVector CellForceLocal = ShipQuat.UnrotateVector(CellForceWorld);
@@ -492,19 +561,16 @@ void AResearchShip::StepRigidBodyHydrodynamics(float SubDt)
 	bLastSampleFromWaterPlugin = bAnyWaterPlugin;
 	SubmergedHullFraction = FMath::Clamp(SubmergedWeightSum, 0.0f, 1.0f);
 
-	// Detect bow re-entry wave slam!
 	if (bBowWasAirborne && bBowSubmergedNow && BowDownwardEntrySpeed > 1.25f)
 	{
 		const float SlamG = FMath::Clamp((BowDownwardEntrySpeed - 1.1f) * 0.28f, 0.0f, 1.85f);
 		if (SlamG > CurrentBowSlamG)
 		{
 			CurrentBowSlamG = SlamG;
-			CameraSlamOffsetCm = -SlamG * 85.0f;
 		}
 	}
 	bBowWasAirborne = !bBowSubmergedNow;
 
-	// 4. Hydrostatic Metacentric Righting Moment (heavy weighted keel prevents capsizing & sets realistic roll period)
 	const FVector LocalUpOfWorld = ShipQuat.UnrotateVector(FVector::UpVector);
 	const float RollTiltSin = FMath::Clamp(-LocalUpOfWorld.Y, -1.0f, 1.0f);
 	const float PitchTiltSin = FMath::Clamp(LocalUpOfWorld.X, -1.0f, 1.0f);
@@ -514,7 +580,6 @@ void AResearchShip::StepRigidBodyHydrodynamics(float SubDt)
 	TotalTorqueLocal.Y += -PitchTiltSin * RightingScale * 3.20f - AngularVelLocalRad.Y * InertiaPitch * 1.25f;
 	TotalTorqueLocal.Z += -AngularVelLocalRad.Z * InertiaYaw * 1.65f;
 
-	// 5. Main Diesel Propeller Thrust (applied below CoG at stern -> subtle authentic squat/trim under power)
 	const float ThrustN = (Throttle >= 0.0f)
 		? (Throttle * MaxAheadThrustKN * 1000.0f)
 		: (Throttle * MaxAsternThrustKN * 1000.0f);
@@ -525,20 +590,14 @@ void AResearchShip::StepRigidBodyHydrodynamics(float SubDt)
 	TotalForceWorld += ShipQuat.RotateVector(ThrustLocal);
 	TotalTorqueLocal += FVector::CrossProduct(PropArmLocal, ThrustLocal) * 0.25f;
 
-	// 6. Rudder Hydrodynamic Torque & Turn Heel (stronger underway, mild bow-thruster authority at zero speed)
 	const FVector LocalVel = ShipQuat.UnrotateVector(LinearVelMS);
 	const float FlowSpeed = FMath::Abs(LocalVel.X);
 	const float TurnAuthority = FMath::Lerp(0.32f, 1.0f, FMath::Clamp(FlowSpeed / 6.5f, 0.0f, 1.0f));
 	const float SteerSign = (LocalVel.X < -0.35f) ? -1.0f : 1.0f;
 
-	const float RudderTorqueZ = Rudder * SteerSign * TurnAuthority * (MassKg * 26.0f);
-	TotalTorqueLocal.Z += RudderTorqueZ;
+	TotalTorqueLocal.Z += Rudder * SteerSign * TurnAuthority * (MassKg * 26.0f);
+	TotalTorqueLocal.X += -Rudder * FMath::Clamp(FlowSpeed / 8.0f, 0.0f, 1.0f) * (MassKg * 6.5f);
 
-	// Realistic dynamic turn heel from rudder + keel lateral resistance below CoG
-	const float TurnHeelTorqueX = -Rudder * FMath::Clamp(FlowSpeed / 8.0f, 0.0f, 1.0f) * (MassKg * 6.5f);
-	TotalTorqueLocal.X += TurnHeelTorqueX;
-
-	// 7. Semi-implicit Euler integration (6-DOF linear + angular)
 	const FVector LinearAcc = TotalForceWorld / MassKg;
 	LinearVelMS += LinearAcc * SubDt;
 	LinearVelMS.X = FMath::Clamp(LinearVelMS.X, -22.0f, 22.0f);
@@ -558,7 +617,6 @@ void AResearchShip::StepRigidBodyHydrodynamics(float SubDt)
 		ShipQuat = (ShipQuat * LocalDeltaQuat).GetNormalized();
 	}
 
-	// Safety guard against non-finite numbers or extreme capsize
 	if (!ShipPosM.ContainsNaN() && !ShipQuat.ContainsNaN())
 	{
 		FRotator SafeRot = ShipQuat.Rotator();
@@ -582,11 +640,29 @@ void AResearchShip::UpdateDieselAudio(float DeltaTime)
 		return;
 	}
 
+	// Fade diesel engine smoothly down when player dives inside the submarine
+	float SubAttenuation = 1.0f;
+	if (!IsPlayerControlled())
+	{
+		if (const ASubmarinePawn* Sub = SpawnedSubmarine.Get())
+		{
+			const float SubDepthM = Sub->GetDepthMeters();
+			const float DistM = FVector::Dist(GetActorLocation(), Sub->GetActorLocation()) * 0.01f;
+			const float DepthFade = FMath::Clamp(1.0f - SubDepthM / 7.5f, 0.0f, 1.0f);
+			const float DistFade = FMath::Clamp(1.0f - DistM / 180.0f, 0.0f, 1.0f);
+			SubAttenuation = 0.35f * DepthFade * DistFade;
+		}
+		else
+		{
+			SubAttenuation = 0.0f;
+		}
+	}
+
 	const float LoadFactor = FMath::Clamp(FMath::Max(FMath::Abs(Throttle), FMath::Abs(ForwardSpeedMS) / 8.5f), 0.0f, 1.0f);
 	const float DistanceRatio = FMath::Clamp((CameraBoom ? CameraBoom->TargetArmLength : 4600.0f) / MaxCameraDistanceCm, 0.0f, 1.0f);
 
 	const float TargetPitch = FMath::Lerp(0.86f, 1.32f, LoadFactor);
-	const float TargetVolume = FMath::Lerp(0.50f, 0.96f, LoadFactor) * FMath::Lerp(1.0f, 0.42f, DistanceRatio);
+	const float TargetVolume = FMath::Lerp(0.50f, 0.96f, LoadFactor) * FMath::Lerp(1.0f, 0.42f, DistanceRatio) * SubAttenuation;
 
 	DieselAudioComponent->SetPitchMultiplier(FMath::FInterpTo(DieselAudioComponent->PitchMultiplier, TargetPitch, DeltaTime, 3.0f));
 	DieselAudioComponent->SetVolumeMultiplier(FMath::FInterpTo(DieselAudioComponent->VolumeMultiplier, TargetVolume, DeltaTime, 3.5f));
@@ -757,7 +833,6 @@ void AResearchShip::ApplySunAndFogToWorld()
 		}
 	}
 
-	// Automatically ignite maritime nav & deck floodlights during night, heavy fog, or low sunset
 	float NightFactor = 0.0f;
 	if (CurrentMood == EOceanMoodPreset::MoonlitNight)
 	{

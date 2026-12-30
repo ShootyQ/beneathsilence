@@ -2,6 +2,7 @@
 
 #include "GameFramework/PlayerController.h"
 #include "Styling/CoreStyle.h"
+#include "Submarine/SubmarinePawn.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SSlider.h"
 #include "Widgets/Layout/SBorder.h"
@@ -27,7 +28,7 @@ void SOceanControlPanel::Construct(const FArguments& InArgs)
 		.Padding(FMargin(0.0f, 20.0f, 20.0f, 20.0f))
 		[
 			SNew(SBox)
-			.WidthOverride(305.0f)
+			.WidthOverride(338.0f)
 			.Visibility(this, &SOceanControlPanel::GetRootVisibility)
 			[
 				SNew(SBorder)
@@ -90,6 +91,45 @@ void SOceanControlPanel::Construct(const FArguments& InArgs)
 							SNew(SBorder)
 							.BorderImage(WhiteBrush)
 							.BorderBackgroundColor(FLinearColor(0.18f, 0.68f, 0.86f, 0.85f))
+						]
+					]
+
+					// Prominent Sub Launch / Recovery Action Button
+					+ SVerticalBox::Slot()
+					.AutoHeight()
+					.Padding(0.0f, 0.0f, 0.0f, 8.0f)
+					[
+						SNew(SButton)
+						.HAlign(HAlign_Center)
+						.ContentPadding(FMargin(8.0f, 6.0f))
+						.ButtonColorAndOpacity_Lambda([this]() -> FSlateColor
+						{
+							return GetSubmarine()
+								? FSlateColor(FLinearColor(0.76f, 0.38f, 0.14f, 0.96f))
+								: FSlateColor(FLinearColor(0.08f, 0.54f, 0.72f, 0.96f));
+						})
+						.OnClicked_Lambda([this]() -> FReply
+						{
+							if (ASubmarinePawn* Sub = GetSubmarine())
+							{
+								Sub->RequestRecoverToShip();
+							}
+							else if (AResearchShip* Ship = GetShip())
+							{
+								Ship->LaunchSubmarine();
+							}
+							return FReply::Handled();
+						})
+						[
+							SNew(STextBlock)
+							.Text_Lambda([this]() -> FText
+							{
+								return GetSubmarine()
+									? FText::FromString(TEXT("RECOVER TO R/V SAVVY  [F9]"))
+									: FText::FromString(TEXT("LAUNCH COCKPIT 07 SUB  [F9]"));
+							})
+							.Font(FCoreStyle::GetDefaultFontStyle("Bold", 10))
+							.ColorAndOpacity(FLinearColor(0.98f, 0.99f, 1.0f, 1.0f))
 						]
 					]
 
@@ -314,17 +354,37 @@ void SOceanControlPanel::Construct(const FArguments& InArgs)
 	];
 }
 
+ASubmarinePawn* SOceanControlPanel::GetSubmarine() const
+{
+	if (APlayerController* PC = OwningPC.Get())
+	{
+		return Cast<ASubmarinePawn>(PC->GetPawn());
+	}
+	return nullptr;
+}
+
 AResearchShip* SOceanControlPanel::GetShip() const
 {
 	if (APlayerController* PC = OwningPC.Get())
 	{
-		return Cast<AResearchShip>(PC->GetPawn());
+		if (AResearchShip* Ship = Cast<AResearchShip>(PC->GetPawn()))
+		{
+			return Ship;
+		}
+		if (ASubmarinePawn* Sub = Cast<ASubmarinePawn>(PC->GetPawn()))
+		{
+			return Sub->GetMotherShip();
+		}
 	}
 	return nullptr;
 }
 
 EVisibility SOceanControlPanel::GetRootVisibility() const
 {
+	if (const ASubmarinePawn* Sub = GetSubmarine())
+	{
+		return Sub->IsHudVisible() ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed;
+	}
 	const AResearchShip* Ship = GetShip();
 	return (Ship && Ship->IsHudVisible()) ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed;
 }

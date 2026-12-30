@@ -4,6 +4,7 @@
 #include "Engine/Engine.h"
 #include "GameFramework/PlayerController.h"
 #include "Ship/ResearchShip.h"
+#include "Submarine/SubmarinePawn.h"
 
 void ABeneathHUD::DrawHUD()
 {
@@ -15,21 +16,83 @@ void ABeneathHUD::DrawHUD()
 	}
 
 	const APlayerController* PC = GetOwningPlayerController();
-	const AResearchShip* Ship = PC ? Cast<AResearchShip>(PC->GetPawn()) : nullptr;
-	if (!Ship || !Ship->IsHudVisible())
+	if (!PC)
 	{
 		return;
 	}
 
 	UFont* TitleFont = GEngine->GetMediumFont();
 	UFont* BodyFont = GEngine->GetSmallFont();
-
 	const float PanelX = 24.0f;
 	const float PanelY = 20.0f;
+	const float HelpY = Canvas->SizeY - 46.0f;
+
+	// --- SUBMERSIBLE TELEMETRY MODE (COCKPIT 07 v2) ---
+	if (const ASubmarinePawn* Sub = Cast<ASubmarinePawn>(PC->GetPawn()))
+	{
+		if (!Sub->IsHudVisible())
+		{
+			return;
+		}
+
+		const float PanelW = 378.0f;
+		const float PanelH = 190.0f;
+
+		DrawRect(FLinearColor(0.01f, 0.05f, 0.08f, 0.72f), PanelX, PanelY, PanelW, PanelH);
+		DrawRect(FLinearColor(0.12f, 0.86f, 0.72f, 0.92f), PanelX, PanelY, PanelW, 3.0f);
+
+		DrawText(TEXT("COCKPIT 07  //  DEEP SUBMERSIBLE"), FLinearColor(0.42f, 0.96f, 0.84f, 1.0f), PanelX + 14.0f, PanelY + 12.0f, TitleFont, 1.0f, false);
+
+		const FString Line1 = FString::Printf(TEXT("DEPTH:  %5.1f m       PRESS: %4.1f atm"), Sub->GetDepthMeters(), Sub->GetPressureAtm());
+		const FString Line2 = FString::Printf(TEXT("SPEED:  %5.1f kts     HDG:   %03d deg"), Sub->GetSpeedKnots(), FMath::RoundToInt(Sub->GetHeadingDegrees()) % 360);
+		const FString Line3 = FString::Printf(TEXT("PITCH:  %+5.1f deg     ROLL:  %+5.1f deg"), Sub->GetPitchDegrees(), Sub->GetRollDegrees());
+		const FString Line4 = FString::Printf(TEXT("SHIP:   %5.0f m       LIGHTS: %s  |  %s"),
+			Sub->GetDistanceToShipMeters(),
+			Sub->AreFloodlightsOn() ? TEXT("ON") : TEXT("OFF"),
+			Sub->IsPanoramicView() ? TEXT("PANORAMA") : TEXT("COCKPIT"));
+
+		DrawText(Line1, FLinearColor(0.84f, 0.97f, 1.0f, 1.0f), PanelX + 14.0f, PanelY + 42.0f, BodyFont, 1.0f, false);
+		DrawText(Line2, FLinearColor(0.84f, 0.97f, 1.0f, 1.0f), PanelX + 14.0f, PanelY + 66.0f, BodyFont, 1.0f, false);
+		DrawText(Line3, FLinearColor(0.76f, 0.92f, 0.96f, 1.0f), PanelX + 14.0f, PanelY + 90.0f, BodyFont, 1.0f, false);
+		DrawText(Line4, FLinearColor(0.95f, 0.86f, 0.56f, 1.0f), PanelX + 14.0f, PanelY + 116.0f, BodyFont, 1.0f, false);
+
+		if (Sub->IsLaunching())
+		{
+			DrawText(TEXT("STATUS: CRANE LAUNCH DEPLOYMENT..."), FLinearColor(1.0f, 0.78f, 0.30f, 1.0f), PanelX + 14.0f, PanelY + 144.0f, BodyFont, 1.0f, false);
+		}
+		else if (Sub->GetSonarPulseAlpha() > 0.02f)
+		{
+			const FString PingLine = FString::Printf(TEXT("SONAR PING: R/V SAVVY AT %.0f m  |  FLOOR -120 m"), Sub->GetDistanceToShipMeters());
+			DrawText(PingLine, FLinearColor(0.24f, 1.0f, 0.62f, Sub->GetSonarPulseAlpha()), PanelX + 14.0f, PanelY + 144.0f, BodyFont, 1.0f, false);
+		}
+		else
+		{
+			const FString EnvLine = Sub->GetDepthMeters() > 0.4f ? TEXT("STATUS: SUBMERGED — Q Dive / E Surface") : TEXT("STATUS: SURFACE WAVE-RIDING — Hold Q to Dive");
+			DrawText(EnvLine, FLinearColor(0.42f, 0.88f, 0.98f, 0.95f), PanelX + 14.0f, PanelY + 144.0f, BodyFont, 1.0f, false);
+		}
+
+		DrawRect(FLinearColor(0.01f, 0.05f, 0.08f, 0.70f), PanelX, HelpY, 830.0f, 28.0f);
+		DrawText(
+			TEXT("W/S Thrust  |  A/D Turn  |  Q Dive  |  E Surface  |  Shift Boost  |  RMB Look  |  C View  |  L Lights  |  P Sonar  |  F9 Recover"),
+			FLinearColor(0.80f, 0.92f, 0.96f, 0.95f),
+			PanelX + 12.0f,
+			HelpY + 6.0f,
+			BodyFont,
+			1.0f,
+			false);
+		return;
+	}
+
+	// --- SURFACE SHIP TELEMETRY MODE (R/V SAVVY) ---
+	const AResearchShip* Ship = Cast<AResearchShip>(PC->GetPawn());
+	if (!Ship || !Ship->IsHudVisible())
+	{
+		return;
+	}
+
 	const float PanelW = 372.0f;
 	const float PanelH = 204.0f;
 
-	// Dark maritime telemetry card
 	DrawRect(FLinearColor(0.02f, 0.05f, 0.09f, 0.74f), PanelX, PanelY, PanelW, PanelH);
 	DrawRect(FLinearColor(0.18f, 0.68f, 0.86f, 0.90f), PanelX, PanelY, PanelW, 3.0f);
 
@@ -56,13 +119,11 @@ void ABeneathHUD::DrawHUD()
 	DrawText(Line3, SlamG > 0.35f ? FLinearColor(1.0f, 0.56f, 0.34f, 1.0f) : FLinearColor(0.76f, 0.90f, 0.96f, 1.0f), PanelX + 14.0f, PanelY + 90.0f, BodyFont, 1.0f, false);
 	DrawText(Line4, FLinearColor(0.95f, 0.85f, 0.54f, 1.0f), PanelX + 14.0f, PanelY + 118.0f, BodyFont, 1.0f, false);
 	DrawText(Line5, Ship->IsUsingWaterPlugin() ? FLinearColor(0.38f, 0.92f, 0.72f, 1.0f) : FLinearColor(0.92f, 0.68f, 0.35f, 1.0f), PanelX + 14.0f, PanelY + 144.0f, BodyFont, 1.0f, false);
-	DrawText(TEXT("1-6 Sea State   |   [ / ] Wave Height   |   Tab Controls Panel"), FLinearColor(0.62f, 0.76f, 0.86f, 0.95f), PanelX + 14.0f, PanelY + 172.0f, BodyFont, 0.95f, false);
+	DrawText(TEXT("F9 Launch Sub   |   1-6 Sea State   |   Tab Controls Panel"), FLinearColor(0.45f, 0.88f, 0.98f, 0.98f), PanelX + 14.0f, PanelY + 172.0f, BodyFont, 0.95f, false);
 
-	// Bottom-left compact controls bar
-	const float HelpY = Canvas->SizeY - 46.0f;
-	DrawRect(FLinearColor(0.02f, 0.05f, 0.09f, 0.68f), PanelX, HelpY, 740.0f, 28.0f);
+	DrawRect(FLinearColor(0.02f, 0.05f, 0.09f, 0.68f), PanelX, HelpY, 790.0f, 28.0f);
 	DrawText(
-		TEXT("W/S Throttle  |  A/D Rudder  |  SPACE Stop  |  RMB Drag Orbit  |  Scroll Zoom  |  1-6 Waves  |  T Mood  |  Tab Panel  |  H Hide"),
+		TEXT("W/S Throttle  |  A/D Rudder  |  SPACE Stop  |  RMB Orbit  |  Scroll Zoom  |  1-6 Waves  |  T Mood  |  F9 Launch Sub  |  H Hide"),
 		FLinearColor(0.78f, 0.88f, 0.94f, 0.95f),
 		PanelX + 12.0f,
 		HelpY + 6.0f,
