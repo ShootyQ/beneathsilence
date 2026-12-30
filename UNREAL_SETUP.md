@@ -88,3 +88,13 @@ Launch the sub, select Morning/Noon and adjust **Shelf Daylight** (0–6) in the
 Pull and rebuild the C++ editor module, then fully restart Unreal (the config also disables the engine's stock underwater post-processing console variable). No map rebuild or material script rerun needed if Phase 3.2 was already installed.
 
 The submarine camera uses fixed EV100 1.5 and minimal bloom. The high-powered local spotlight is temporarily disabled, the sand illumination slider's output is capped at 0.72 and eased in over the first 1.8m, and volumetric fog is temporarily disabled underwater while ordinary distance fog remains. Prior volumetric fog setting is restored on surface, recovery and PIE exit. If still washing out, in PIE console test `r.Fog 0` (restore with `r.Fog 1`), or turn Shelf Daylight to zero; report which removes the whiteout. Visual verification is still needed on Windows/UE.
+
+
+## Phase 4 — Shelf wildlife and underwater sunlight
+
+After pulling, close Unreal and rebuild the C++ editor target. Open your existing L_OceanShowcase map, then run **Tools → Execute Python Script... → Tools/UE5/setup_phase4_life.py** once, outside Play. This imports the existing eight GLB fish species, creates the feathered sunlight material, and saves one tagged ShelfLife manager in the current level. Re-running replaces only that manager. No coral, terrain regeneration, or engine configuration changes.
+
+- Up to 549 fish grouped into 73 schools and patrols, including three reef sharks and twelve barracuda, using eight mesh instance batches. Meshes retain their imported material colors; fish vary in size and cruise near the banks or in open water. Small fish steer away from the player and predators. Swimming is simple body movement, not skeletal animation; predators do not yet attack or hunt.
+- Up to 44 soft sun shafts reach toward the seabed at twelve habitat centers. The crossed additive sheets fade with immersion, depth and the existing weather/time-of-day presets. They are disabled above water and at night. No global volumetric lighting is re-enabled. Subtle animated caustics on the existing sand remain intact.
+- In the Outliner select **Shelf Life - Fish Schools and Sunlight** and adjust **Ray Strength** (default 0.12, range 0–0.25) if needed. Wildlife and light sheets spawn during Play; the manager is visible in the editor before Play.
+- Check the Output Log for `[ShelfLife]` import messages and `ShelfLife: ... swimming fish` on Play. Test Noon, Morning, Night, F9 recovery, FPS and clearance above the sand. Generated Content assets are local to Unreal. Python syntax and beam texture generation were checked offline, but the C++ compile, material import, and rendered results require validation on the Unreal workstation.

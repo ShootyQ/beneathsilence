@@ -1,0 +1,79 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Actor.h"
+#include "ShelfLife.generated.h"
+
+class UInstancedStaticMeshComponent;
+class UStaticMeshComponent;
+class UStaticMesh;
+class UMaterialInterface;
+class UMaterialInstanceDynamic;
+class UDirectionalLightComponent;
+class USceneComponent;
+
+/** Fish schools and soft, camera-independent underwater light ribbons. */
+UCLASS()
+class BENEATHTHESILENCE_API AShelfLife : public AActor
+{
+	GENERATED_BODY()
+public:
+	AShelfLife();
+	virtual void Tick(float DeltaSeconds) override;
+
+	// Fixed order: tang, idol, clownfish, butterfly, dragonet, lionfish, shark, barracuda.
+	UPROPERTY(EditAnywhere, Category="Shelf Life")
+	TArray<TObjectPtr<UStaticMesh>> FishMeshes;
+
+	UPROPERTY(EditAnywhere, Category="Shelf Life")
+	TObjectPtr<UMaterialInterface> SunRayMaterial;
+
+	UPROPERTY(EditAnywhere, Category="Shelf Life", meta=(ClampMin="0.0", ClampMax="0.25"))
+	float RayStrength = 0.12f;
+
+protected:
+	virtual void BeginPlay() override;
+
+private:
+	struct FFish
+	{
+		FVector Offset = FVector::ZeroVector;
+		float Scale = 1.0f;
+		float Phase = 0.0f;
+	};
+	struct FSchool
+	{
+		int32 Species = 0;
+		FVector Home = FVector::ZeroVector;
+		FVector Center = FVector::ZeroVector;
+		FVector Avoid = FVector::ZeroVector;
+		float Angle = 0.0f;
+		float Radius = 0.0f;
+		float Speed = 0.0f;
+		float Altitude = 0.0f;
+		TArray<FFish> Fish;
+	};
+	UPROPERTY(VisibleAnywhere)
+	TObjectPtr<USceneComponent> SceneRoot;
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UInstancedStaticMeshComponent>> Batches;
+	UPROPERTY(Transient)
+	TObjectPtr<UInstancedStaticMeshComponent> Rays;
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> RayMID;
+	UPROPERTY(VisibleAnywhere)
+	TObjectPtr<UDirectionalLightComponent> FishDaylight;
+	UPROPERTY(Transient)
+	TWeakObjectPtr<UStaticMeshComponent> Floor;
+	TArray<FSchool> Schools;
+	TArray<TArray<FTransform>> BatchTransforms;
+	TArray<float> MeshYawOffsets;
+	float SimTime = 0.0f;
+	float Accumulator = 0.0f;
+
+	bool FloorHeight(const FVector& At, float& Z) const;
+	void BuildSchools();
+	void BuildRays();
+	void Simulate(float Dt, const FVector& Observer, bool bSubmerged);
+	void UpdateLight(float Daylight, float Depth, bool bSubmerged);
+};
