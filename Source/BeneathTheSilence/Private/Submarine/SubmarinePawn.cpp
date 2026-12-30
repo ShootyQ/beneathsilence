@@ -160,10 +160,10 @@ void ASubmarinePawn::LoadCockpitAssets()
 	FAssetRegistryModule& AssetRegistryModule = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry"));
 	IAssetRegistry& AssetRegistry = AssetRegistryModule.Get();
 
-	auto MountAllStaticMeshesInFolder = [this, &AssetRegistry](const FName FolderPath, USceneComponent* TargetParent, const FRotator& LocalRot) -> int32
+	auto MountAllStaticMeshesInFolder = [this, &AssetRegistry](const FName InContentFolder, USceneComponent* TargetParent, const FRotator& LocalRot) -> int32
 	{
 		TArray<FAssetData> Assets;
-		AssetRegistry.GetAssetsByPath(FolderPath, Assets, true);
+		AssetRegistry.GetAssetsByPath(InContentFolder, Assets, true);
 		int32 Mounted = 0;
 
 		for (const FAssetData& AssetData : Assets)
