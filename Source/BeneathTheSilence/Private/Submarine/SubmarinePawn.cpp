@@ -30,6 +30,7 @@
 #include "InputModifiers.h"
 #include "Modules/ModuleManager.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInterface.h"
 #include "Sound/SoundBase.h"
 
 namespace
@@ -192,6 +193,7 @@ void ASubmarinePawn::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	SetUnderwaterVolumetricGuard(false);
 	if (ShelfMaterial) ShelfMaterial->SetScalarParameterValue(TEXT("ShelfDaylight"), 0.0f);
+	ClearSediment();
 	Super::EndPlay(EndPlayReason);
 }
 
@@ -272,6 +274,7 @@ void ASubmarinePawn::LoadCockpitAssets()
 void ASubmarinePawn::BeginSternLaunch(AResearchShip* InMotherShip, const FVector& DropStartCm, const FVector& WaterTargetCm, const FRotator& LaunchYaw)
 {
 	MotherShip = InMotherShip;
+	ClearSediment();
 	FindSeabed();
 	LaunchStartCm = DropStartCm;
 	LaunchTargetCm = WaterTargetCm;
@@ -336,6 +339,7 @@ void ASubmarinePawn::RequestRecoverToShip()
 		UnderwaterAmbienceAudio->Stop();
 	}
 
+	ClearSediment();
 	SetActorHiddenInGame(true);
 	Ship->OnSubmarineRecovered();
 	PC->Possess(Ship);
@@ -795,6 +799,158 @@ void ASubmarinePawn::UpdateSubmarinePhysics(float DeltaTime)
 	}
 
 	SetActorLocationAndRotation(NextLocCm, FRotator(CurrentPitchDeg, HeadingDeg, CurrentRollDeg));
+	const float WashDrive = FMath::Clamp(FMath::Max3(FMath::Abs(Thrust), FMath::Abs(Vertical),
+		FMath::Abs(TurnInput) * 0.35f) * (bBoostHeld ? 1.25f : 1.0f), 0.0f, 1.25f);
+	UpdateSediment(DeltaTime, WashDrive, -ForwardXY * (Thrust < 0.0f ? -1.0f : 1.0f));
+}
+
+
+bool ASubmarinePawn::InitSediment()
+{
+	if (bSedimentInitAttempted) return SedimentPuffs.Num() > 0;
+	bSedimentInitAttempted = true;
+	UMaterialInterface* Material = LoadObject<UMaterialInterface>(nullptr,
+		TEXT("/Game/Assets/Seabed/Sediment/M_SedimentPuff.M_SedimentPuff"));
+	UStaticMesh* Plane = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Plane.Plane"));
+	if (!Material || !Plane)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("Sediment assets missing: run Tools/UE5/setup_sediment.py in the editor."));
+		return false;
+	}
+	// A fixed pool, never spawn actors or new materials per puff.
+	for (int32 I = 0; I < 48; ++I)
+	{
+		UStaticMeshComponent* Card = NewObject<UStaticMeshComponent>(this);
+		Card->SetupAttachment(SubRoot);
+		Card->SetAbsolute(true, true, true);
+		Card->SetMobility(EComponentMobility::Movable);
+		Card->SetStaticMesh(Plane);
+		Card->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Card->SetGenerateOverlapEvents(false);
+		Card->SetCastShadow(false);
+		Card->SetReceivesDecals(false);
+		Card->SetVisibility(false);
+		AddInstanceComponent(Card);
+		Card->RegisterComponent();
+		Card->CreateDynamicMaterialInstance(0, Material);
+		FSedimentPuff& Puff = SedimentPuffs.AddDefaulted_GetRef();
+		Puff.Card = Card;
+	}
+	return true;
+}
+
+void ASubmarinePawn::ClearSediment()
+{
+	SedimentSpawnBudget = 0.0f;
+	SedimentSampleTimer = 0.0f;
+	SedimentProximity = 0.0f;
+	for (FSedimentPuff& Puff : SedimentPuffs)
+	{
+		Puff.Life = 0.0f;
+		if (UStaticMeshComponent* Card = Puff.Card.Get()) Card->SetVisibility(false);
+	}
+}
+
+void ASubmarinePawn::UpdateSediment(float DeltaTime, float Drive, const FVector& WashDirection)
+{
+	if (!bEnableSediment || SedimentStrength <= 0.0f || CurrentDepthM < 1.0f)
+	{
+		ClearSediment();
+		return;
+	}
+	const FVector Sub = GetActorLocation();
+	const FVector Eye = PilotCamera ? PilotCamera->GetComponentLocation() : Sub;
+	// Cache a real terrain hit at 8 Hz; never use the deep fallback plane.
+	SedimentSampleTimer -= DeltaTime;
+	if (SedimentSampleTimer <= 0.0f)
+	{
+		SedimentSampleTimer = 0.125f;
+		float Floor = 0.0f;
+		const bool bHit = BeneathSeabed::Sample(SeabedComponents, Sub, Floor);
+		const float Alt = static_cast<float>(Sub.Z) - Floor;
+		SedimentProximity = bHit && Alt >= 0.0f && Floor < LastWaterSurfaceZCm - 50.0f
+			? 1.0f - FMath::SmoothStep(150.0f, 600.0f, Alt) : 0.0f;
+	}
+
+	const float Activity = SedimentProximity * Drive;
+	if (Activity > 0.02f && InitSediment())
+	{
+		SedimentSpawnBudget = FMath::Min(3.0f, SedimentSpawnBudget + Activity * 14.0f * DeltaTime);
+		while (SedimentSpawnBudget >= 1.0f)
+		{
+			SedimentSpawnBudget -= 1.0f;
+			FSedimentPuff* Free = SedimentPuffs.FindByPredicate([](const FSedimentPuff& P) { return P.Life <= 0.0f; });
+			if (!Free) break;
+			// Fan outward from near the hull, slightly aft of its centre.
+			const float Angle = FMath::FRandRange(0.0f, 2.0f * PI);
+			const FVector Radial(FMath::Cos(Angle), FMath::Sin(Angle), 0.0f);
+			FVector Origin = Sub + WashDirection * 110.0f + Radial * FMath::FRandRange(80.0f, 220.0f);
+			float Floor = 0.0f;
+			if (!BeneathSeabed::Sample(SeabedComponents, Origin, Floor) ||
+				Floor >= LastWaterSurfaceZCm - 50.0f || Sub.Z - Floor > 650.0f || Floor > Sub.Z + 50.0f)
+				continue;
+			Origin.Z = Floor + 35.0f;
+			Free->Position = Origin;
+			Free->Velocity = Radial * FMath::FRandRange(24.0f, 65.0f) + WashDirection * 45.0f + FVector(0,0,FMath::FRandRange(22.0f,65.0f));
+			Free->Age = 0.0f;
+			Free->Life = FMath::FRandRange(2.4f, 4.6f);
+			Free->StartSize = FMath::FRandRange(80.0f, 145.0f);
+			Free->Strength = FMath::Clamp(Activity * SedimentStrength, 0.0f, 1.0f);
+			Free->Twist = FMath::FRandRange(-180.0f, 180.0f);
+			if (UStaticMeshComponent* Card = Free->Card.Get()) Card->SetVisibility(true);
+		}
+	}
+	else SedimentSpawnBudget = 0.0f;
+
+	float Day = 1.0f;
+	if (const AResearchShip* Ship = MotherShip.Get())
+	{
+		switch (Ship->GetOceanMood())
+		{
+		case EOceanMoodPreset::MoonlitNight: Day = 0.0f; break;
+		case EOceanMoodPreset::HeavyStormFog: Day = 0.18f; break;
+		case EOceanMoodPreset::DramaticSunset: Day = 0.36f; break;
+		default: break;
+		}
+	}
+	Day *= 1.0f - FMath::SmoothStep(22.0f, 75.0f, CurrentDepthM);
+
+	for (FSedimentPuff& Puff : SedimentPuffs)
+	{
+		if (Puff.Life <= 0.0f) continue;
+		UStaticMeshComponent* Card = Puff.Card.Get();
+		if (!Card) { Puff.Life = 0.0f; continue; }
+		Puff.Age += DeltaTime;
+		if (Puff.Age >= Puff.Life)
+		{
+			Puff.Life = 0.0f;
+			Card->SetVisibility(false);
+			continue;
+		}
+		const float T = Puff.Age / Puff.Life;
+		Puff.Position += Puff.Velocity * DeltaTime;
+		Puff.Velocity *= FMath::Exp(-0.75f * DeltaTime);
+		const float Size = Puff.StartSize * FMath::Lerp(1.0f, 2.8f, T);
+		const FVector ToEye = Eye - Puff.Position;
+		const float Distance = static_cast<float>(ToEye.Size());
+		// Near-camera fade keeps the transparent quads out of the cockpit.
+		const float NoCabin = FMath::SmoothStep(220.0f, 420.0f, Distance);
+		const float NoSurface = FMath::SmoothStep(25.0f, 100.0f, LastWaterSurfaceZCm - static_cast<float>(Puff.Position.Z));
+		const float Alpha = 0.38f * Puff.Strength * FMath::SmoothStep(0.0f, 0.14f, T)
+			* (1.0f - FMath::SmoothStep(0.25f, 1.0f, T)) * NoCabin * NoSurface;
+		const float Beam = bFloodlightsOn ? 1.0f - FMath::SmoothStep(250.0f, 1400.0f, Distance) : 0.0f;
+		const float Light = FMath::Max(Day, Beam * 0.55f);
+		const FLinearColor Tint = FMath::Lerp(FLinearColor(0.012f,0.025f,0.028f), FLinearColor(0.38f,0.28f,0.16f), Light);
+		if (UMaterialInstanceDynamic* MID = Cast<UMaterialInstanceDynamic>(Card->GetMaterial(0)))
+		{
+			MID->SetScalarParameterValue(TEXT("PuffOpacity"), Alpha);
+			MID->SetVectorParameterValue(TEXT("PuffTint"), Tint);
+		}
+		// Engine Plane is XY with +Z normal; face it toward the current eye.
+		const FQuat Facing = FRotationMatrix::MakeFromZ(ToEye.GetSafeNormal()).ToQuat();
+		Card->SetWorldLocationAndRotation(Puff.Position, Facing * FQuat(FVector::UpVector, FMath::DegreesToRadians(Puff.Twist + T*30.0f)));
+		Card->SetWorldScale3D(FVector(Size / 100.0f, Size / 100.0f, 1.0f));
+	}
 }
 
 void ASubmarinePawn::UpdateCameraAndYoke(float DeltaTime)

@@ -189,6 +189,13 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Submarine|Lighting")
 	float ShelfDaylightStrength = 2.5f;
 
+	// Visual-only thruster wash; no changes to buoyancy or global fog.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Submarine|Sediment")
+	bool bEnableSediment = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Submarine|Sediment", meta=(ClampMin="0.0", ClampMax="2.0"))
+	float SedimentStrength = 1.0f;
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
@@ -217,6 +224,26 @@ private:
 	void UpdateSubmarinePhysics(float DeltaTime);
 	float GetSeabedClearanceZ(const FVector& PositionCm) const;
 	void FindSeabed();
+	void UpdateSediment(float DeltaTime, float Drive, const FVector& WashDirection);
+	void ClearSediment();
+	bool InitSediment();
+
+	struct FSedimentPuff
+	{
+		TWeakObjectPtr<UStaticMeshComponent> Card;
+		FVector Position = FVector::ZeroVector;
+		FVector Velocity = FVector::ZeroVector;
+		float Age = 0.0f;
+		float Life = 0.0f;
+		float StartSize = 100.0f;
+		float Strength = 0.0f;
+		float Twist = 0.0f;
+	};
+	TArray<FSedimentPuff> SedimentPuffs;
+	bool bSedimentInitAttempted = false;
+	float SedimentSpawnBudget = 0.0f;
+	float SedimentSampleTimer = 0.0f;
+	float SedimentProximity = 0.0f;
 	void UpdateCameraAndYoke(float DeltaTime);
 	void UpdateUnderwaterOpticsAndAudio(float DeltaTime);
 	void PlayOneShot(USoundBase* Sound, float Volume = 0.85f, float Pitch = 1.0f);
