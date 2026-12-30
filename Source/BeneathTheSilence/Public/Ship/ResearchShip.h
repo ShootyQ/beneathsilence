@@ -345,6 +345,7 @@ private:
 	float Rudder = 0.0f;
 
 	// True 6-DOF Rigid-Body state (SI units: meters, m/s, rad/s)
+	TArray<TWeakObjectPtr<UStaticMeshComponent>> ShoreTiles;
 	FVector ShipPosM = FVector::ZeroVector;
 	FQuat ShipQuat = FQuat::Identity;
 	FVector LinearVelMS = FVector::ZeroVector;

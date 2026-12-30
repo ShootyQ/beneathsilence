@@ -282,7 +282,8 @@ private:
 
 	// Optional generated shelf, reset whenever the sub launches.
 	UPROPERTY(Transient)
-	TWeakObjectPtr<UStaticMeshComponent> SeabedComponent;
+	TArray<TWeakObjectPtr<UStaticMeshComponent>> SeabedComponents;
+	float TerrainFallbackZ = -11600.0f;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> ShelfMaterial;

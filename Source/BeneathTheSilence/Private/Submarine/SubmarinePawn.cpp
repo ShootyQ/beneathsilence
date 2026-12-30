@@ -1,4 +1,5 @@
 #include "Submarine/SubmarinePawn.h"
+#include "Ocean/SeabedQuery.h"
 
 #include "Ocean/OceanWaveSampler.h"
 #include "Ship/ResearchShip.h"
@@ -619,52 +620,38 @@ void ASubmarinePawn::UpdateLaunchDrop(float DeltaTime)
 
 void ASubmarinePawn::FindSeabed()
 {
-	SeabedComponent.Reset();
+	BeneathSeabed::Gather(GetWorld(), SeabedComponents);
 	ShelfMaterial = nullptr;
-	if (UWorld* World = GetWorld())
+	TerrainFallbackZ = -11600.0f;
+	for (const auto& Weak : SeabedComponents)
 	{
-		for (TActorIterator<AStaticMeshActor> It(World); It; ++It)
+		UStaticMeshComponent* Floor = Weak.Get();
+		if (!Floor) continue;
+		if (Floor->GetOwner()->ActorHasTag(TEXT("BeneathArchipelagoTile"))) TerrainFallbackZ = -19600.0f;
+		Floor->SetLightingChannels(true,true,false);
+		// All Phase 5.1 tiles share one sand material instance.
+		if (!ShelfMaterial)
 		{
-			if (It->ActorHasTag(FName(TEXT("BeneathSeabed"))))
-			{
-				SeabedComponent = It->GetStaticMeshComponent();
-				if (UStaticMeshComponent* Floor = SeabedComponent.Get())
-				{
-					Floor->SetLightingChannels(true, true, false);
-					ShelfMaterial = Cast<UMaterialInstanceDynamic>(Floor->GetMaterial(0));
-					if (!ShelfMaterial) ShelfMaterial = Floor->CreateDynamicMaterialInstance(0);
-					if (ShelfMaterial) ShelfMaterial->SetScalarParameterValue(TEXT("ShelfDaylight"), 0.0f);
-				}
-				break;
-			}
+			ShelfMaterial = Cast<UMaterialInstanceDynamic>(Floor->GetMaterial(0));
+			if (!ShelfMaterial) ShelfMaterial = Floor->CreateDynamicMaterialInstance(0);
 		}
+		if (ShelfMaterial) Floor->SetMaterial(0,ShelfMaterial);
 	}
+	if (ShelfMaterial) ShelfMaterial->SetScalarParameterValue(TEXT("ShelfDaylight"),0.0f);
 }
 
 float ASubmarinePawn::GetSeabedClearanceZ(const FVector& PositionCm) const
 {
-	// Retain the original deep-water limit outside the generated shelf.
-	float MinimumZ = -11600.0f;
-	UStaticMeshComponent* Floor = SeabedComponent.Get();
-	if (!Floor)
-	{
-		return MinimumZ;
-	}
-	const FCollisionQueryParams Params(SCENE_QUERY_STAT(SubSeabed), true);
-	// Five point footprint samples keep both bow and flanks above steep banks.
+	float MinimumZ = TerrainFallbackZ;
 	static const FVector Offsets[] = {
 		FVector::ZeroVector, FVector(200,0,0), FVector(-200,0,0),
 		FVector(0,200,0), FVector(0,-200,0)
 	};
 	for (const FVector& Offset : Offsets)
 	{
-		const FVector Point = PositionCm + Offset;
-		FHitResult Hit;
-		if (Floor->LineTraceComponent(
-			Hit, FVector(Point.X, Point.Y, 1000), FVector(Point.X, Point.Y, -12100), Params))
-		{
-			MinimumZ = FMath::Max(MinimumZ, static_cast<float>(Hit.ImpactPoint.Z) + 145.0f);
-		}
+		float Z=0;
+		if (BeneathSeabed::Sample(SeabedComponents,PositionCm+Offset,Z))
+			MinimumZ=FMath::Max(MinimumZ,Z+145.0f);
 	}
 	return MinimumZ;
 }

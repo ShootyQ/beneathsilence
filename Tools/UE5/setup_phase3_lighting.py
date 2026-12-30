@@ -15,7 +15,7 @@ from setup_phase3_seabed import import_asset, MAP, DEST, TAG
 def log(message):
     unreal.log("[ShelfLight] " + str(message))
 
-def create_shelf_material(folder):
+def create_shelf_material(folder, name="M_SunlitSand_TransmittedDaylight", archipelago=False):
     # Independent asset; the original PBR material is preserved for rollback.
     color = import_asset(folder / "shelf_sand_color.png", DEST+"/LightTextures", unreal.Texture2D)
     normal = import_asset(folder / "shelf_sand_normal.png", DEST+"/LightTextures", unreal.Texture2D)
@@ -24,7 +24,6 @@ def create_shelf_material(folder):
     normal.set_editor_property("flip_green_channel", True)
     unreal.EditorAssetLibrary.save_loaded_asset(normal)
 
-    name = "M_SunlitSand_TransmittedDaylight"
     path = DEST+"/"+name
     assets = unreal.EditorAssetLibrary
     mat = assets.load_asset(path) if assets.does_asset_exist(path) else None
@@ -118,6 +117,24 @@ def create_shelf_material(folder):
     wire(color_source,color_output,emissive,"A")
     wire(strength,"",emissive,"B")
 
+    if archipelago:
+        # Color0 is white underwater and shifts to muted dry ground at the beaches.
+        tint=node(unreal.MaterialExpressionVertexColor,-750,820)
+        tinted=node(unreal.MaterialExpressionMultiply,50,500)
+        wire(color_source,color_output,tinted,"A")
+        wire(tint,"RGB",tinted,"B")
+        color_source,color_output=tinted,""
+        # Prevent sub daylight from illuminating exposed island ground.
+        below=node(unreal.MaterialExpressionMultiply,-300,-1100)
+        below.set_editor_property("const_b",-0.01)
+        wire(mask,"",below,"A")
+        below_clamped=node(unreal.MaterialExpressionSaturate,-70,-1100)
+        wire(below,"",below_clamped,"")
+        wet_emissive=node(unreal.MaterialExpressionMultiply,350,-300)
+        wire(emissive,"",wet_emissive,"A")
+        wire(below_clamped,"",wet_emissive,"B")
+        emissive=wet_emissive
+
     output(color_source,color_output,unreal.MaterialProperty.MP_BASE_COLOR)
     output(normal_node,"RGB",unreal.MaterialProperty.MP_NORMAL)
     output(rough,"",unreal.MaterialProperty.MP_ROUGHNESS)
@@ -136,7 +153,7 @@ def update_lighting():
     actors=unreal.get_editor_subsystem(unreal.EditorActorSubsystem).get_all_level_actors()
     shelves=[a for a in actors if TAG in [str(t) for t in a.tags]]
     if len(shelves)!=1:
-        raise RuntimeError("Expected one tagged shelf, found "+str(len(shelves))+". Run Phase 3 first if missing.")
+        raise RuntimeError("Phase 3 lighting repair is for the original shelf only. For the archipelago rerun Phase 5.1.")
     folder=Path(PROJECT)/"Saved"/"SeabedBuild"
     folder.mkdir(parents=True,exist_ok=True)
     if not all((folder/name).is_file() for name in ("shelf_sand_color.png","shelf_sand_normal.png")):

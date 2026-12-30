@@ -1,6 +1,7 @@
 #include "Ship/ResearchShip.h"
 
 #include "Ocean/OceanWaveSampler.h"
+#include "Ocean/SeabedQuery.h"
 #include "Submarine/SubmarinePawn.h"
 
 #include "Camera/CameraComponent.h"
@@ -135,6 +136,7 @@ void AResearchShip::BeginPlay()
 {
 	Super::BeginPlay();
 
+	BeneathSeabed::Gather(GetWorld(),ShoreTiles);
 	ShipPosM = GetActorLocation() * 0.01f;
 	ShipQuat = GetActorQuat();
 	LinearVelMS = FVector::ZeroVector;
@@ -446,11 +448,34 @@ void AResearchShip::Tick(float DeltaTime)
 	ThrottleInputFrame = 0.0f;
 	SteerInputFrame = 0.0f;
 
+	const FVector PreviousPosM = ShipPosM;
+	const FQuat PreviousQuat = ShipQuat;
 	constexpr int32 NumSubsteps = 4;
 	const float SubDt = ClampedDt / static_cast<float>(NumSubsteps);
 	for (int32 Step = 0; Step < NumSubsteps; ++Step)
 	{
 		StepRigidBodyHydrodynamics(SubDt);
+	}
+
+	// A horizontal grounding guard for the new islands; stop the ship before
+	// the hull gets into water shallower than its approximate 4 m draft.
+	if (!ShoreTiles.IsEmpty())
+	{
+		const FVector Bow = ShipQuat.GetForwardVector().GetSafeNormal2D();
+		const FVector Side = ShipQuat.RotateVector(FVector::RightVector).GetSafeNormal2D();
+		const FVector Center=ShipPosM*100.0;
+		const FVector Points[]={Center,Center+Bow*1700,Center-Bow*1700,Center+Side*400,Center-Side*400};
+		for (const FVector& Point:Points)
+		{
+			float FloorZ=0;
+			if (BeneathSeabed::Sample(ShoreTiles,Point,FloorZ) && FloorZ>-420.0f)
+			{
+				ShipPosM.X=PreviousPosM.X; ShipPosM.Y=PreviousPosM.Y;
+				LinearVelMS.X=0; LinearVelMS.Y=0;
+				ShipQuat=PreviousQuat;
+				break;
+			}
+		}
 	}
 
 	CurrentBowSlamG = FMath::FInterpTo(CurrentBowSlamG, 0.0f, ClampedDt, 2.8f);

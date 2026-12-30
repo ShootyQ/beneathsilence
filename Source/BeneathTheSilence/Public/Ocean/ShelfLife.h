@@ -64,7 +64,8 @@ private:
 	UPROPERTY(VisibleAnywhere)
 	TObjectPtr<UDirectionalLightComponent> FishDaylight;
 	UPROPERTY(Transient)
-	TWeakObjectPtr<UStaticMeshComponent> Floor;
+	TArray<TWeakObjectPtr<UStaticMeshComponent>> Floors;
+	TArray<FVector> HabitatCenters;
 	TArray<FSchool> Schools;
 	TArray<TArray<FTransform>> BatchTransforms;
 	TArray<float> MeshYawOffsets;

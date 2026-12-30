@@ -1,4 +1,6 @@
 #include "Ocean/ShelfLife.h"
+#include "Ocean/SeabedQuery.h"
+#include "Engine/TargetPoint.h"
 
 #include "Components/DirectionalLightComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
@@ -78,39 +80,27 @@ AShelfLife::AShelfLife()
 
 bool AShelfLife::FloorHeight(const FVector& At, float& Z) const
 {
-	if (UStaticMeshComponent* Comp = Floor.Get())
-	{
-		FHitResult Hit;
-		const FCollisionQueryParams Query(SCENE_QUERY_STAT(ShelfLifeFloor), true);
-		if (Comp->LineTraceComponent(Hit, FVector(At.X,At.Y,1000), FVector(At.X,At.Y,-12100), Query))
-		{
-			Z = static_cast<float>(Hit.ImpactPoint.Z);
-			return true;
-		}
-	}
-	return false;
+	return BeneathSeabed::Sample(Floors,At,Z);
 }
 
 void AShelfLife::BeginPlay()
 {
 	Super::BeginPlay();
-	for (TActorIterator<AStaticMeshActor> It(GetWorld()); It; ++It)
+	BeneathSeabed::Gather(GetWorld(),Floors);
+	if (Floors.IsEmpty())
 	{
-		if (It->ActorHasTag(FName(TEXT("BeneathSeabed"))))
-		{
-			Floor = It->GetStaticMeshComponent();
-			break;
-		}
-	}
-	if (!Floor.IsValid())
-	{
-		UE_LOG(LogTemp, Warning, TEXT("ShelfLife: no tagged seabed, run Phase 3 setup first."));
+		UE_LOG(LogTemp,Warning,TEXT("ShelfLife: no tagged seabed; install Phase 3 or 5.1."));
 		SetActorTickEnabled(false);
 		return;
 	}
+	for (TActorIterator<ATargetPoint> It(GetWorld()); It; ++It)
+		if (It->ActorHasTag(TEXT("BeneathReefHabitat")))
+			HabitatCenters.Add(It->GetActorLocation());
+	if (HabitatCenters.IsEmpty())
+		HabitatCenters.Append(Habitats,HabitatCount);
 	BuildSchools();
 	BuildRays();
-	Simulate(0, FVector::ZeroVector, false);
+	Simulate(0,FVector::ZeroVector,false);
 }
 
 void AShelfLife::BuildSchools()
@@ -145,15 +135,15 @@ void AShelfLife::BuildSchools()
 		{
 			FSchool School;
 			School.Species=S;
-			const int32 HomeIndex=(G*3+S*5)%HabitatCount;
-			School.Home=Habitats[HomeIndex]+FVector(Rng.FRandRange(-750,750),Rng.FRandRange(-750,750),0);
+			const int32 HomeIndex=(G*3+S*5)%HabitatCenters.Num();
+			School.Home=HabitatCenters[HomeIndex]+FVector(Rng.FRandRange(-750,750),Rng.FRandRange(-750,750),0);
 			School.Angle=Rng.FRandRange(0,TWO_PI);
 			School.Radius=C.Radius*Rng.FRandRange(.75f,1.2f);
 			School.Speed=C.Speed*Rng.FRandRange(.8f,1.15f);
 			School.Altitude=Rng.FRandRange(C.AltMin,C.AltMax);
 			School.Center=School.Home;
 			float Z=0;
-			if (!FloorHeight(School.Home,Z)) continue;
+			if (!FloorHeight(School.Home,Z) || Z>-400 || Z<-6500) continue;
 			School.Center.Z=FMath::Min(-260.0f,Z+School.Altitude);
 			for (int32 I=0; I<C.Count; ++I)
 			{
@@ -193,11 +183,11 @@ void AShelfLife::BuildRays()
 	FRandomStream Rng(6029);
 	// Crossed feathered light sheets, world-anchored. Not real fog lights;
 	// additive intensity is bounded and disabled above water and at night.
-	for (int32 H=0;H<HabitatCount;++H)
+	for (int32 H=0;H<HabitatCenters.Num();++H)
 	{
 		for (int32 I=0; I<(H<4?5:3); ++I)
 		{
-			const FVector Top=Habitats[H]+FVector(Rng.FRandRange(-1300,1300),Rng.FRandRange(-1300,1300),-140);
+			const FVector Top=HabitatCenters[H]+FVector(Rng.FRandRange(-1300,1300),Rng.FRandRange(-1300,1300),-140);
 			FVector Bottom=Top+FVector(420,-280,-2000);
 			float Z=0;
 			if (!FloorHeight(Bottom,Z) || Z>-450 || Z<-4500) continue;
@@ -252,12 +242,13 @@ void AShelfLife::Simulate(float Dt, const FVector& Observer, bool bSubmerged)
 		Group.Avoid=FMath::VInterpTo(Group.Avoid,Avoid.GetClampedToMaxSize(650),Dt,1.5f);
 		Target+=Group.Avoid;
 		float Ground=static_cast<float>(Group.Center.Z)-Group.Altitude;
-		if (FloorHeight(Target,Ground))
+		if (FloorHeight(Target,Ground) && Ground < -300 && Ground > -7500)
 		{
 			Target.Z=FMath::Min(-260.0f,Ground+Group.Altitude+FMath::Sin(SimTime*.48f+Angle)*35.0f);
 			Group.Center=Dt>0?FMath::VInterpTo(Group.Center,Target,Dt,3.0f):Target;
 			Group.Center.Z=FMath::Clamp(Group.Center.Z,FMath::Min(static_cast<double>(Ground+65.0f),-200.0),-200.0);
 		}
+		if (Ground>-300 || Ground<-7500) Ground=static_cast<float>(Group.Center.Z)-Group.Altitude;
 		const FRotator Swim=Tangent.Rotation();
 		for (const FFish& Fish : Group.Fish)
 		{
@@ -267,6 +258,7 @@ void AShelfLife::Simulate(float Dt, const FVector& Observer, bool bSubmerged)
 			// Near-bottom species sample per individual; open-water schools
 			// have generous altitude and share their center sample.
 			if (Group.Species>=2 && Group.Species<=5) FloorHeight(P,LocalGround);
+			if (LocalGround > -220) { P=Group.Center; LocalGround=static_cast<float>(Group.Center.Z)-Group.Altitude; }
 			P.Z=FMath::Clamp(P.Z,FMath::Min(static_cast<double>(LocalGround+45.0f),-170.0),-170.0);
 			FRotator Rot=Swim;
 			Rot.Yaw+=MeshYawOffsets[Group.Species]+Wiggle*(Group.Species>=6?3.0f:6.0f);
