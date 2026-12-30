@@ -347,6 +347,35 @@ void SOceanControlPanel::Construct(const FArguments& InArgs)
 									if (AResearchShip* Ship = GetShip()) Ship->SetWaterlineOffsetCm(V);
 								})
 						]
+
+						+ SVerticalBox::Slot().AutoHeight()
+						[
+							SNew(SVerticalBox)
+							.Visibility_Lambda([this]() -> EVisibility
+							{
+								return GetSubmarine() ? EVisibility::Visible : EVisibility::Collapsed;
+							})
+							+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f, 0.0f, 0.0f)
+							[
+								MakeSliderRow(
+									TEXT("Sub Seat Fore / Aft"),
+									TAttribute<FText>::CreateLambda([this]()
+									{
+										const ASubmarinePawn* Sub = GetSubmarine();
+										return FText::FromString(Sub ? FString::Printf(TEXT("%+.0f cm"), Sub->GetSeatForeAftOffsetCm()) : TEXT("--"));
+									}),
+									-45.0f, 55.0f,
+									TAttribute<float>::CreateLambda([this]()
+									{
+										const ASubmarinePawn* Sub = GetSubmarine();
+										return Sub ? Sub->GetSeatForeAftOffsetCm() : 0.0f;
+									}),
+									[this](float V)
+									{
+										if (ASubmarinePawn* Sub = GetSubmarine()) Sub->SetSeatForeAftOffsetCm(V);
+									})
+							]
+						]
 					]
 				]
 			]

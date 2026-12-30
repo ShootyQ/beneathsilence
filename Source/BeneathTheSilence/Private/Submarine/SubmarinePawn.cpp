@@ -28,10 +28,10 @@
 namespace
 {
 	// First-person camera positions inside Cockpit 07 v2 (UE cm: +X forward toward bow dome, +Z up)
-	const FVector PanoramicEyeCm(64.0f, 0.0f, 6.6f);
-	const FVector FullCockpitEyeCm(-46.0f, 0.0f, 1.5f);
-	constexpr float PanoramicFov = 64.0f;
-	constexpr float FullCockpitFov = 62.0f;
+	const FVector FullCockpitEyeCm(-42.0f, 0.0f, 3.5f);
+	const FVector PanoramicEyeCm(26.0f, 0.0f, 6.0f);
+	constexpr float FullCockpitFov = 66.0f;
+	constexpr float PanoramicFov = 66.0f;
 
 	// Center console yoke socket position in Actor +X forward space
 	const FVector HelmBasePosCm(84.0f, 0.0f, -39.0f);
@@ -71,11 +71,11 @@ ASubmarinePawn::ASubmarinePawn()
 	HelmMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	HelmMesh->SetCastShadow(false);
 
-	// Strictly first-person pilot camera inside Cockpit 07 v2
+	// Strictly first-person pilot camera inside Cockpit 07 v2 (defaults to Full Cockpit seat)
 	PilotCamera = CreateDefaultSubobject<UCameraComponent>(TEXT("PilotCamera"));
 	PilotCamera->SetupAttachment(SubRoot);
-	PilotCamera->SetRelativeLocation(PanoramicEyeCm);
-	PilotCamera->FieldOfView = PanoramicFov;
+	PilotCamera->SetRelativeLocation(FullCockpitEyeCm);
+	PilotCamera->FieldOfView = FullCockpitFov;
 
 	// Warm tactical cockpit interior lighting
 	CabinOverheadLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("CabinOverheadLight"));
@@ -611,7 +611,8 @@ void ASubmarinePawn::UpdateCameraAndYoke(float DeltaTime)
 
 	if (PilotCamera)
 	{
-		const FVector TargetEye = bPanoramicView ? PanoramicEyeCm : FullCockpitEyeCm;
+		FVector TargetEye = bPanoramicView ? PanoramicEyeCm : FullCockpitEyeCm;
+		TargetEye.X += SeatForeAftTrimCm;
 		const float TargetFov = bPanoramicView ? PanoramicFov : FullCockpitFov;
 		PilotCamera->SetRelativeLocation(FMath::VInterpTo(PilotCamera->GetRelativeLocation(), TargetEye, DeltaTime, 7.5f));
 		PilotCamera->SetFieldOfView(FMath::FInterpTo(PilotCamera->FieldOfView, TargetFov, DeltaTime, 7.5f));

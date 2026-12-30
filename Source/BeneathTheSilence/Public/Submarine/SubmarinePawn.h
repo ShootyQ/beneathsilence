@@ -46,6 +46,12 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Submarine|Camera")
 	void ToggleCockpitViewMode();
 
+	UFUNCTION(BlueprintCallable, Category = "Submarine|Camera")
+	void SetSeatForeAftOffsetCm(float NewOffsetCm) { SeatForeAftTrimCm = FMath::Clamp(NewOffsetCm, -45.0f, 55.0f); }
+
+	UFUNCTION(BlueprintPure, Category = "Submarine|Camera")
+	float GetSeatForeAftOffsetCm() const { return SeatForeAftTrimCm; }
+
 	UFUNCTION(BlueprintCallable, Category = "Submarine|Lights")
 	void ToggleFloodlights();
 
@@ -264,9 +270,10 @@ private:
 	bool bWasUnderwater = false;
 
 	// First-person cockpit camera & head-look
-	bool bPanoramicView = true;
+	bool bPanoramicView = false;
 	bool bFloodlightsOn = true;
 	bool bShowHud = true;
+	float SeatForeAftTrimCm = 0.0f;
 	float HeadYawDeg = 0.0f;
 	float HeadPitchDeg = -2.0f;
 	float TargetHeadYawDeg = 0.0f;
