@@ -1,0 +1,449 @@
+#include "UI/SOceanControlPanel.h"
+
+#include "GameFramework/PlayerController.h"
+#include "Styling/CoreStyle.h"
+#include "Widgets/Input/SButton.h"
+#include "Widgets/Input/SSlider.h"
+#include "Widgets/Layout/SBorder.h"
+#include "Widgets/Layout/SBox.h"
+#include "Widgets/Layout/SScrollBox.h"
+#include "Widgets/Layout/SSpacer.h"
+#include "Widgets/SBoxPanel.h"
+#include "Widgets/SOverlay.h"
+#include "Widgets/Text/STextBlock.h"
+
+void SOceanControlPanel::Construct(const FArguments& InArgs)
+{
+	OwningPC = InArgs._PlayerController;
+
+	const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush("WhiteBrush");
+
+	ChildSlot
+	[
+		SNew(SOverlay)
+		+ SOverlay::Slot()
+		.HAlign(HAlign_Right)
+		.VAlign(VAlign_Top)
+		.Padding(FMargin(0.0f, 20.0f, 20.0f, 20.0f))
+		[
+			SNew(SBox)
+			.WidthOverride(305.0f)
+			.Visibility(this, &SOceanControlPanel::GetRootVisibility)
+			[
+				SNew(SBorder)
+				.BorderImage(WhiteBrush)
+				.BorderBackgroundColor(FLinearColor(0.02f, 0.05f, 0.09f, 0.78f))
+				.Padding(FMargin(12.0f, 10.0f))
+				[
+					SNew(SVerticalBox)
+
+					// Top Header + Collapse Button
+					+ SVerticalBox::Slot()
+					.AutoHeight()
+					.Padding(0.0f, 0.0f, 0.0f, 6.0f)
+					[
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot()
+						.FillWidth(1.0f)
+						.VAlign(VAlign_Center)
+						[
+							SNew(STextBlock)
+							.Text(FText::FromString(TEXT("OCEAN & VESSEL CONTROLS")))
+							.Font(FCoreStyle::GetDefaultFontStyle("Bold", 11))
+							.ColorAndOpacity(FLinearColor(0.45f, 0.86f, 1.0f, 1.0f))
+						]
+						+ SHorizontalBox::Slot()
+						.AutoWidth()
+						[
+							SNew(SButton)
+							.ButtonColorAndOpacity(FLinearColor(0.10f, 0.20f, 0.30f, 0.90f))
+							.ContentPadding(FMargin(8.0f, 2.0f))
+							.OnClicked_Lambda([this]() -> FReply
+							{
+								if (AResearchShip* Ship = GetShip())
+								{
+									Ship->ToggleControlPanel();
+								}
+								return FReply::Handled();
+							})
+							[
+								SNew(STextBlock)
+								.Text_Lambda([this]() -> FText
+								{
+									const AResearchShip* Ship = GetShip();
+									return FText::FromString((Ship && Ship->IsControlPanelOpen()) ? TEXT("Hide [Tab]") : TEXT("Open [Tab]"));
+								})
+								.Font(FCoreStyle::GetDefaultFontStyle("Regular", 9))
+								.ColorAndOpacity(FLinearColor(0.86f, 0.94f, 1.0f, 1.0f))
+							]
+						]
+					]
+
+					// Accent Divider
+					+ SVerticalBox::Slot()
+					.AutoHeight()
+					.Padding(0.0f, 0.0f, 0.0f, 8.0f)
+					[
+						SNew(SBox)
+						.HeightOverride(2.0f)
+						[
+							SNew(SBorder)
+							.BorderImage(WhiteBrush)
+							.BorderBackgroundColor(FLinearColor(0.18f, 0.68f, 0.86f, 0.85f))
+						]
+					]
+
+					// Collapsible Panel Body
+					+ SVerticalBox::Slot()
+					.AutoHeight()
+					[
+						SNew(SVerticalBox)
+						.Visibility(this, &SOceanControlPanel::GetBodyVisibility)
+
+						// === SEA STATE / WAVE PICKER ===
+						+ SVerticalBox::Slot().AutoHeight()
+						[
+							MakeSectionHeader(TEXT("SEA STATE  [Keys 1 - 6]"))
+						]
+
+						+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+						[
+							SNew(SHorizontalBox)
+							+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f)
+							[ MakeSeaStateButton(TEXT("1 Calm"), EOceanSeaState::GlassyCalm) ]
+							+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f)
+							[ MakeSeaStateButton(TEXT("2 Breeze"), EOceanSeaState::GentleBreeze) ]
+							+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f)
+							[ MakeSeaStateButton(TEXT("3 Open"), EOceanSeaState::OpenOcean) ]
+						]
+
+						+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f, 0.0f, 6.0f)
+						[
+							SNew(SHorizontalBox)
+							+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f)
+							[ MakeSeaStateButton(TEXT("4 Rough"), EOceanSeaState::RoughSeas) ]
+							+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f)
+							[ MakeSeaStateButton(TEXT("5 Gale"), EOceanSeaState::AtlanticGale) ]
+							+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f)
+							[ MakeSeaStateButton(TEXT("6 Storm"), EOceanSeaState::RogueStorm) ]
+						]
+
+						+ SVerticalBox::Slot().AutoHeight()
+						[
+							MakeSliderRow(
+								TEXT("Wave Height Scale"),
+								TAttribute<FText>::CreateLambda([this]()
+								{
+									const AResearchShip* Ship = GetShip();
+									if (!Ship) return FText::FromString(TEXT("--"));
+									return FText::FromString(FString::Printf(TEXT("%.2fx (~%.1fm)"), Ship->GetWaveHeightScale(), Ship->GetEstimatedWaveHeightMeters()));
+								}),
+								0.20f, 2.50f,
+								TAttribute<float>::CreateLambda([this]()
+								{
+									const AResearchShip* Ship = GetShip();
+									return Ship ? Ship->GetWaveHeightScale() : 1.0f;
+								}),
+								[this](float V)
+								{
+									if (AResearchShip* Ship = GetShip()) Ship->SetWaveHeightScale(V);
+								})
+						]
+
+						+ SVerticalBox::Slot().AutoHeight()
+						[
+							MakeSliderRow(
+								TEXT("Swell / Wind Angle"),
+								TAttribute<FText>::CreateLambda([this]()
+								{
+									const AResearchShip* Ship = GetShip();
+									return FText::FromString(Ship ? FString::Printf(TEXT("%03d deg"), FMath::RoundToInt(Ship->GetWindDirectionDeg()) % 360) : TEXT("--"));
+								}),
+								0.0f, 360.0f,
+								TAttribute<float>::CreateLambda([this]()
+								{
+									const AResearchShip* Ship = GetShip();
+									return Ship ? Ship->GetWindDirectionDeg() : 35.0f;
+								}),
+								[this](float V)
+								{
+									if (AResearchShip* Ship = GetShip()) Ship->SetWindDirectionDeg(V);
+								})
+						]
+
+						// === ATMOSPHERE / WEATHER ===
+						+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 8.0f, 0.0f, 0.0f)
+						[
+							MakeSectionHeader(TEXT("WEATHER & LIGHTING  [Key T]"))
+						]
+
+						+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+						[
+							SNew(SHorizontalBox)
+							+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f)
+							[ MakeMoodButton(TEXT("Morning"), EOceanMoodPreset::GoldenMorning) ]
+							+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f)
+							[ MakeMoodButton(TEXT("Noon"), EOceanMoodPreset::TropicalNoon) ]
+							+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f)
+							[ MakeMoodButton(TEXT("Sunset"), EOceanMoodPreset::DramaticSunset) ]
+						]
+
+						+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f, 0.0f, 6.0f)
+						[
+							SNew(SHorizontalBox)
+							+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f)
+							[ MakeMoodButton(TEXT("Storm Fog"), EOceanMoodPreset::HeavyStormFog) ]
+							+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f)
+							[ MakeMoodButton(TEXT("Night"), EOceanMoodPreset::MoonlitNight) ]
+						]
+
+						+ SVerticalBox::Slot().AutoHeight()
+						[
+							MakeSliderRow(
+								TEXT("Sea Fog Thickness"),
+								TAttribute<FText>::CreateLambda([this]()
+								{
+									const AResearchShip* Ship = GetShip();
+									return FText::FromString(Ship ? FString::Printf(TEXT("%.3f"), Ship->GetFogDensity()) : TEXT("--"));
+								}),
+								0.0005f, 0.065f,
+								TAttribute<float>::CreateLambda([this]()
+								{
+									const AResearchShip* Ship = GetShip();
+									return Ship ? Ship->GetFogDensity() : 0.007f;
+								}),
+								[this](float V)
+								{
+									if (AResearchShip* Ship = GetShip()) Ship->SetFogDensity(V);
+								})
+						]
+
+						+ SVerticalBox::Slot().AutoHeight()
+						[
+							MakeSliderRow(
+								TEXT("Sun Elevation"),
+								TAttribute<FText>::CreateLambda([this]()
+								{
+									const AResearchShip* Ship = GetShip();
+									return FText::FromString(Ship ? FString::Printf(TEXT("%.0f deg"), Ship->GetSunElevationDeg()) : TEXT("--"));
+								}),
+								2.0f, 80.0f,
+								TAttribute<float>::CreateLambda([this]()
+								{
+									const AResearchShip* Ship = GetShip();
+									return Ship ? Ship->GetSunElevationDeg() : 22.0f;
+								}),
+								[this](float V)
+								{
+									if (AResearchShip* Ship = GetShip()) Ship->SetSunElevationDeg(V);
+								})
+						]
+
+						// === VESSEL WEIGHT & HYDRODYNAMICS ===
+						+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 8.0f, 0.0f, 0.0f)
+						[
+							MakeSectionHeader(TEXT("VESSEL PHYSICS & WEIGHT"))
+						]
+
+						+ SVerticalBox::Slot().AutoHeight()
+						[
+							MakeSliderRow(
+								TEXT("Displacement Mass"),
+								TAttribute<FText>::CreateLambda([this]()
+								{
+									const AResearchShip* Ship = GetShip();
+									return FText::FromString(Ship ? FString::Printf(TEXT("%.0f t"), Ship->GetVesselMassTonnes()) : TEXT("--"));
+								}),
+								120.0f, 950.0f,
+								TAttribute<float>::CreateLambda([this]()
+								{
+									const AResearchShip* Ship = GetShip();
+									return Ship ? Ship->GetVesselMassTonnes() : 380.0f;
+								}),
+								[this](float V)
+								{
+									if (AResearchShip* Ship = GetShip()) Ship->SetVesselMassTonnes(V);
+								})
+						]
+
+						+ SVerticalBox::Slot().AutoHeight()
+						[
+							MakeSliderRow(
+								TEXT("Keel Ballast Stability"),
+								TAttribute<FText>::CreateLambda([this]()
+								{
+									const AResearchShip* Ship = GetShip();
+									return FText::FromString(Ship ? FString::Printf(TEXT("%.2fx"), Ship->GetKeelStability()) : TEXT("--"));
+								}),
+								0.40f, 2.20f,
+								TAttribute<float>::CreateLambda([this]()
+								{
+									const AResearchShip* Ship = GetShip();
+									return Ship ? Ship->GetKeelStability() : 1.0f;
+								}),
+								[this](float V)
+								{
+									if (AResearchShip* Ship = GetShip()) Ship->SetKeelStability(V);
+								})
+						]
+
+						+ SVerticalBox::Slot().AutoHeight()
+						[
+							MakeSliderRow(
+								TEXT("Hull Waterline Trim"),
+								TAttribute<FText>::CreateLambda([this]()
+								{
+									const AResearchShip* Ship = GetShip();
+									return FText::FromString(Ship ? FString::Printf(TEXT("%+.0f cm"), Ship->GetWaterlineOffsetCm()) : TEXT("--"));
+								}),
+								-450.0f, 450.0f,
+								TAttribute<float>::CreateLambda([this]()
+								{
+									const AResearchShip* Ship = GetShip();
+									return Ship ? Ship->GetWaterlineOffsetCm() : 265.0f;
+								}),
+								[this](float V)
+								{
+									if (AResearchShip* Ship = GetShip()) Ship->SetWaterlineOffsetCm(V);
+								})
+						]
+					]
+				]
+			]
+		]
+	];
+}
+
+AResearchShip* SOceanControlPanel::GetShip() const
+{
+	if (APlayerController* PC = OwningPC.Get())
+	{
+		return Cast<AResearchShip>(PC->GetPawn());
+	}
+	return nullptr;
+}
+
+EVisibility SOceanControlPanel::GetRootVisibility() const
+{
+	const AResearchShip* Ship = GetShip();
+	return (Ship && Ship->IsHudVisible()) ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed;
+}
+
+EVisibility SOceanControlPanel::GetBodyVisibility() const
+{
+	const AResearchShip* Ship = GetShip();
+	return (Ship && Ship->IsControlPanelOpen()) ? EVisibility::Visible : EVisibility::Collapsed;
+}
+
+TSharedRef<SWidget> SOceanControlPanel::MakeSectionHeader(const FString& Title)
+{
+	return SNew(STextBlock)
+		.Text(FText::FromString(Title))
+		.Font(FCoreStyle::GetDefaultFontStyle("Bold", 9))
+		.ColorAndOpacity(FLinearColor(0.70f, 0.84f, 0.92f, 0.95f))
+		.Margin(FMargin(0.0f, 2.0f, 0.0f, 4.0f));
+}
+
+TSharedRef<SWidget> SOceanControlPanel::MakeSeaStateButton(const FString& Label, EOceanSeaState Preset)
+{
+	return SNew(SButton)
+		.HAlign(HAlign_Center)
+		.ContentPadding(FMargin(4.0f, 4.0f))
+		.ButtonColorAndOpacity_Lambda([this, Preset]() -> FSlateColor
+		{
+			const AResearchShip* Ship = GetShip();
+			const bool bActive = (Ship && Ship->GetSeaState() == Preset);
+			return bActive
+				? FSlateColor(FLinearColor(0.14f, 0.62f, 0.82f, 0.98f))
+				: FSlateColor(FLinearColor(0.08f, 0.14f, 0.22f, 0.90f));
+		})
+		.OnClicked_Lambda([this, Preset]() -> FReply
+		{
+			if (AResearchShip* Ship = GetShip())
+			{
+				Ship->SetSeaState(Preset);
+			}
+			return FReply::Handled();
+		})
+		[
+			SNew(STextBlock)
+			.Text(FText::FromString(Label))
+			.Font(FCoreStyle::GetDefaultFontStyle("Regular", 9))
+			.ColorAndOpacity(FLinearColor(0.92f, 0.97f, 1.0f, 1.0f))
+		];
+}
+
+TSharedRef<SWidget> SOceanControlPanel::MakeMoodButton(const FString& Label, EOceanMoodPreset Preset)
+{
+	return SNew(SButton)
+		.HAlign(HAlign_Center)
+		.ContentPadding(FMargin(4.0f, 4.0f))
+		.ButtonColorAndOpacity_Lambda([this, Preset]() -> FSlateColor
+		{
+			const AResearchShip* Ship = GetShip();
+			const bool bActive = (Ship && Ship->GetOceanMood() == Preset);
+			return bActive
+				? FSlateColor(FLinearColor(0.78f, 0.54f, 0.18f, 0.98f))
+				: FSlateColor(FLinearColor(0.08f, 0.14f, 0.22f, 0.90f));
+		})
+		.OnClicked_Lambda([this, Preset]() -> FReply
+		{
+			if (AResearchShip* Ship = GetShip())
+			{
+				Ship->ApplyOceanMood(Preset);
+			}
+			return FReply::Handled();
+		})
+		[
+			SNew(STextBlock)
+			.Text(FText::FromString(Label))
+			.Font(FCoreStyle::GetDefaultFontStyle("Regular", 9))
+			.ColorAndOpacity(FLinearColor(0.94f, 0.97f, 1.0f, 1.0f))
+		];
+}
+
+TSharedRef<SWidget> SOceanControlPanel::MakeSliderRow(
+	const FString& Label,
+	TAttribute<FText> ValueText,
+	float MinVal,
+	float MaxVal,
+	TAttribute<float> ValueAttr,
+	TFunction<void(float)> OnChanged)
+{
+	return SNew(SVerticalBox)
+		+ SVerticalBox::Slot()
+		.AutoHeight()
+		.Padding(0.0f, 3.0f, 0.0f, 1.0f)
+		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().FillWidth(1.0f)
+			[
+				SNew(STextBlock)
+				.Text(FText::FromString(Label))
+				.Font(FCoreStyle::GetDefaultFontStyle("Regular", 9))
+				.ColorAndOpacity(FLinearColor(0.78f, 0.88f, 0.94f, 0.95f))
+			]
+			+ SHorizontalBox::Slot().AutoWidth()
+			[
+				SNew(STextBlock)
+				.Text(ValueText)
+				.Font(FCoreStyle::GetDefaultFontStyle("Bold", 9))
+				.ColorAndOpacity(FLinearColor(0.95f, 0.88f, 0.58f, 1.0f))
+			]
+		]
+		+ SVerticalBox::Slot()
+		.AutoHeight()
+		.Padding(0.0f, 0.0f, 0.0f, 4.0f)
+		[
+			SNew(SSlider)
+			.MinValue(MinVal)
+			.MaxValue(MaxVal)
+			.Value(ValueAttr)
+			.SliderBarColor(FLinearColor(0.16f, 0.30f, 0.42f, 1.0f))
+			.SliderHandleColor(FLinearColor(0.32f, 0.82f, 1.0f, 1.0f))
+			.OnValueChanged_Lambda([OnChanged](float NewValue)
+			{
+				OnChanged(NewValue);
+			})
+		];
+}
