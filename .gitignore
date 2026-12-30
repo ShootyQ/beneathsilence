@@ -1,15 +1,32 @@
-# Godot 4+ specific ignores
-.godot/
+# Unreal Engine 5 build artifacts & caches
+Binaries/
+Build/
+DerivedDataCache/
+Intermediate/
+Saved/
 
-# Godot-specific ignores
-*.translation
+# IDE & Visual Studio generated files
+.vs/
+.vscode/
+.idea/
+*.sln
+*.slnx
+*.suo
+*.opensdf
+*.sdf
+*.VC.db
+*.VC.opendb
+*.vcxproj
+*.vcxproj.filters
+*.vcxproj.user
+*.code-workspace
+compile_commands.json
 
-# Imported textures and caches (keep .import files so asset settings stay consistent, ignore .godot cache)
-export_presets.cfg
-
-# OS / Editor junk
+# OS noise
 .DS_Store
 Thumbs.db
-*.tmp
-*.swp
-*~
+desktop.ini
+
+# Python caches
+__pycache__/
+*.pyc
