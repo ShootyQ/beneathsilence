@@ -1,6 +1,5 @@
 #include "Ship/ResearchShip.h"
 
-#include "BeneathTheSilence.h"
 #include "Ocean/OceanWaveSampler.h"
 
 #include "Camera/CameraComponent.h"

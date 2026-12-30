@@ -19,27 +19,59 @@ namespace BeneathOceanDetail
 			return false;
 		}
 
-		// Preferred path: UWaterBodyComponent::QueryWaterInfoClosestToWorldLocation
-		if constexpr (requires(const TWaterComp* C, const FVector& P) {
-			C->QueryWaterInfoClosestToWorldLocation(P, EWaterBodyQueryFlags::ComputeLocation | EWaterBodyQueryFlags::IncludeWaves);
+		auto ExtractZFromResult = [](const FWaterBodyQueryResult& QueryResult, float& OutHeightZ) -> bool
+		{
+			if (QueryResult.IsInExclusionVolume())
+			{
+				return false;
+			}
+			if constexpr (requires { QueryResult.GetWaterSurfaceLocation(); })
+			{
+				OutHeightZ = QueryResult.GetWaterSurfaceLocation().Z;
+				return true;
+			}
+			else if constexpr (requires { QueryResult.GetWaveInfo(); })
+			{
+				OutHeightZ = QueryResult.GetWaveInfo().TargetPos.Z;
+				return true;
+			}
+			return false;
+		};
+
+		const EWaterBodyQueryFlags QueryFlags = EWaterBodyQueryFlags::ComputeLocation | EWaterBodyQueryFlags::IncludeWaves;
+
+		// UE 5.9 preferred path A: TryQueryWaterInfoClosestToWorldLocation returning TOptional<FWaterBodyQueryResult>
+		if constexpr (requires(const TWaterComp* C, const FVector& P, EWaterBodyQueryFlags F) {
+			C->TryQueryWaterInfoClosestToWorldLocation(P, F).IsSet();
 		})
 		{
-			const FWaterBodyQueryResult QueryResult = OceanComp->QueryWaterInfoClosestToWorldLocation(
-				WorldPos,
-				EWaterBodyQueryFlags::ComputeLocation | EWaterBodyQueryFlags::IncludeWaves);
-
-			if (!QueryResult.IsInExclusionVolume())
+			const auto OptionalResult = OceanComp->TryQueryWaterInfoClosestToWorldLocation(WorldPos, QueryFlags);
+			if (OptionalResult.IsSet() && ExtractZFromResult(OptionalResult.GetValue(), OutZ))
 			{
-				if constexpr (requires { QueryResult.GetWaterSurfaceLocation(); })
-				{
-					OutZ = QueryResult.GetWaterSurfaceLocation().Z;
-					return true;
-				}
-				else if constexpr (requires { QueryResult.GetWaveInfo(); })
-				{
-					OutZ = QueryResult.GetWaveInfo().TargetPos.Z;
-					return true;
-				}
+				return true;
+			}
+		}
+		// UE 5.9 preferred path B: TryQueryWaterInfoClosestToWorldLocation(Pos, Flags, OutResult) -> bool
+		else if constexpr (requires(const TWaterComp* C, const FVector& P, EWaterBodyQueryFlags F, FWaterBodyQueryResult& R) {
+			static_cast<bool>(C->TryQueryWaterInfoClosestToWorldLocation(P, F, R));
+		})
+		{
+			FWaterBodyQueryResult QueryResult;
+			if (OceanComp->TryQueryWaterInfoClosestToWorldLocation(WorldPos, QueryFlags, QueryResult)
+				&& ExtractZFromResult(QueryResult, OutZ))
+			{
+				return true;
+			}
+		}
+		// Legacy UE 5.3-5.8 fallback
+		else if constexpr (requires(const TWaterComp* C, const FVector& P, EWaterBodyQueryFlags F) {
+			C->QueryWaterInfoClosestToWorldLocation(P, F);
+		})
+		{
+			const FWaterBodyQueryResult QueryResult = OceanComp->QueryWaterInfoClosestToWorldLocation(WorldPos, QueryFlags);
+			if (ExtractZFromResult(QueryResult, OutZ))
+			{
+				return true;
 			}
 		}
 
