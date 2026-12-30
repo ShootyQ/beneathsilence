@@ -35,7 +35,10 @@ namespace BeneathOceanDetail
 				OutHeightZ = QueryResult.GetWaveInfo().TargetPos.Z;
 				return true;
 			}
-			return false;
+			else
+			{
+				return false;
+			}
 		};
 
 		const EWaterBodyQueryFlags QueryFlags = EWaterBodyQueryFlags::ComputeLocation | EWaterBodyQueryFlags::IncludeWaves;
@@ -63,12 +66,14 @@ namespace BeneathOceanDetail
 				return true;
 			}
 		}
-		// Legacy UE 5.3-5.8 fallback
+		// Fallback path
 		else if constexpr (requires(const TWaterComp* C, const FVector& P, EWaterBodyQueryFlags F) {
 			C->QueryWaterInfoClosestToWorldLocation(P, F);
 		})
 		{
+			PRAGMA_DISABLE_DEPRECATION_WARNINGS
 			const FWaterBodyQueryResult QueryResult = OceanComp->QueryWaterInfoClosestToWorldLocation(WorldPos, QueryFlags);
+			PRAGMA_ENABLE_DEPRECATION_WARNINGS
 			if (ExtractZFromResult(QueryResult, OutZ))
 			{
 				return true;
