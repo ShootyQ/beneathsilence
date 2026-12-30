@@ -67,13 +67,15 @@ void ABeneathHUD::DrawHUD()
 		}
 		else
 		{
-			const FString EnvLine = Sub->GetDepthMeters() > 0.4f ? TEXT("STATUS: SUBMERGED — Q Dive / E Surface") : TEXT("STATUS: SURFACE WAVE-RIDING — Hold Q to Dive");
+			const FString EnvLine = Sub->GetDepthMeters() > 0.4f ? (Sub->IsAssistedPiloting() ? TEXT("STATUS: SUBMERGED - HOLD RMB TO DRIVE") : TEXT("STATUS: SUBMERGED - MANUAL PILOTING")) : (Sub->IsAssistedPiloting() ? TEXT("STATUS: SURFACE - Q DIVE / RMB DRIVE") : TEXT("STATUS: SURFACE - Q DIVE / E RISE"));
 			DrawText(EnvLine, FLinearColor(0.42f, 0.88f, 0.98f, 0.95f), PanelX + 14.0f, PanelY + 144.0f, BodyFont, 1.0f, false);
 		}
 
-		DrawRect(FLinearColor(0.01f, 0.05f, 0.08f, 0.70f), PanelX, HelpY, 830.0f, 28.0f);
+		DrawRect(FLinearColor(0.01f, 0.05f, 0.08f, 0.70f), PanelX, HelpY, FMath::Min(1000.0f, static_cast<float>(Canvas->SizeX) - 48.0f), 28.0f);
 		DrawText(
-			TEXT("W/S Thrust  |  A/D Turn  |  Q Dive  |  E Surface  |  Shift Boost  |  RMB Look  |  C View  |  L Lights  |  P Sonar  |  F9 Recover"),
+			Sub->IsAssistedPiloting()
+				? TEXT("Hold RMB + mouse to drive | Release to hover | Q/E Dive/Rise | Space Stop | R Level | F8 Manual | C View | L Lights | F9 Recover")
+				: TEXT("W/S Thrust | A/D Turn | Q/E Dive/Rise | RMB Look | Space Stop | F8 Assisted | C View | L Lights | F9 Recover"),
 			FLinearColor(0.80f, 0.92f, 0.96f, 0.95f),
 			PanelX + 12.0f,
 			HelpY + 6.0f,

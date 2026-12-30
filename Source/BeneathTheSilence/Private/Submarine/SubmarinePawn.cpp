@@ -17,6 +17,7 @@
 #include "Engine/StaticMeshActor.h"
 #include "CollisionQueryParams.h"
 #include "Engine/HitResult.h"
+#include "Engine/Scene.h"
 #include "EngineUtils.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
@@ -116,6 +117,23 @@ ASubmarinePawn::ASubmarinePawn()
 
 	PortFloodlight = CreateFloodlight(TEXT("PortFloodlight"), -78.0f);
 	StarboardFloodlight = CreateFloodlight(TEXT("StarboardFloodlight"), 78.0f);
+
+	// Water materials can substantially attenuate the real directional sun. A
+	// broad, non-shadowed fill beneath the surface approximates transmitted
+	// daylight locally, rather than making the entire ocean emissive.
+	ShallowSunFill = CreateDefaultSubobject<USpotLightComponent>(TEXT("ShallowSunFill"));
+	ShallowSunFill->SetupAttachment(SubRoot);
+	ShallowSunFill->SetAbsolute(true, true, false);
+	ShallowSunFill->SetMobility(EComponentMobility::Movable);
+	ShallowSunFill->SetIntensityUnits(ELightUnits::Candelas);
+	ShallowSunFill->SetIntensity(0.0f);
+	ShallowSunFill->SetLightColor(FLinearColor(0.86f, 0.96f, 1.0f));
+	ShallowSunFill->SetAttenuationRadius(8500.0f);
+	ShallowSunFill->SetInnerConeAngle(58.0f);
+	ShallowSunFill->SetOuterConeAngle(78.0f);
+	ShallowSunFill->SetCastShadows(false);
+	ShallowSunFill->SetVolumetricScatteringIntensity(0.35f);
+	ShallowSunFill->SetVisibility(false);
 
 	// Submarine audio layers
 	CabinAmbienceAudio = CreateDefaultSubobject<UAudioComponent>(TEXT("CabinAmbienceAudio"));
@@ -240,6 +258,12 @@ void ASubmarinePawn::BeginSternLaunch(AResearchShip* InMotherShip, const FVector
 	HeadingDeg = LaunchYaw.Yaw;
 	CurrentPitchDeg = 0.0f;
 	CurrentRollDeg = 0.0f;
+	TargetDrivePitchDeg = 0.0f;
+	PendingMouseYawDeg = 0.0f;
+	bWasMouseDriving = false;
+	bAllStopLatched = false;
+	CurrentDepthM = 0.0f;
+	LastWaterSurfaceZCm = WaterTargetCm.Z - 55.0f;
 	TargetHeadYawDeg = 0.0f;
 	TargetHeadPitchDeg = -2.0f;
 	HeadYawDeg = 0.0f;
@@ -270,7 +294,11 @@ void ASubmarinePawn::RequestRecoverToShip()
 
 	bLaunching = false;
 	bWasUnderwater = false;
+	bWasMouseDriving = false;
+	bAllStopLatched = false;
+	PendingMouseYawDeg = 0.0f;
 	VelocityMS = FVector::ZeroVector;
+	if (ShallowSunFill) ShallowSunFill->SetVisibility(false);
 
 	if (CabinAmbienceAudio)
 	{
@@ -314,6 +342,8 @@ void ASubmarinePawn::BuildRuntimeInputMappings()
 	IA_RecenterHead = CreateAction(TEXT("IA_SubRecenterHead"), EInputActionValueType::Boolean);
 	IA_ToggleHud = CreateAction(TEXT("IA_SubToggleHud"), EInputActionValueType::Boolean);
 	IA_TogglePanel = CreateAction(TEXT("IA_SubTogglePanel"), EInputActionValueType::Boolean);
+	IA_AllStop = CreateAction(TEXT("IA_SubAllStop"), EInputActionValueType::Boolean);
+	IA_TogglePilotMode = CreateAction(TEXT("IA_SubPilotMode"), EInputActionValueType::Boolean);
 
 	auto AddNegatedKey = [this](UInputAction* Action, FKey Key)
 	{
@@ -331,9 +361,10 @@ void ASubmarinePawn::BuildRuntimeInputMappings()
 	AddNegatedKey(IA_Yaw, EKeys::A);
 	AddNegatedKey(IA_Yaw, EKeys::Left);
 
-	// E / Space = Ascend/Surface, Q / LeftCtrl = Dive
+	// E=Ascend, Q/LeftCtrl=Dive, Space=all stop
 	SubMappingContext->MapKey(IA_Vertical, EKeys::E);
-	SubMappingContext->MapKey(IA_Vertical, EKeys::SpaceBar);
+	SubMappingContext->MapKey(IA_AllStop, EKeys::SpaceBar);
+	SubMappingContext->MapKey(IA_TogglePilotMode, EKeys::F8);
 	AddNegatedKey(IA_Vertical, EKeys::Q);
 	AddNegatedKey(IA_Vertical, EKeys::LeftControl);
 
@@ -387,6 +418,8 @@ void ASubmarinePawn::SetupPlayerInputComponent(UInputComponent* PlayerInputCompo
 		EnhancedInput->BindAction(IA_RecenterHead, ETriggerEvent::Started, this, &ASubmarinePawn::OnRecenterHeadInput);
 		EnhancedInput->BindAction(IA_ToggleHud, ETriggerEvent::Started, this, &ASubmarinePawn::OnToggleHudInput);
 		EnhancedInput->BindAction(IA_TogglePanel, ETriggerEvent::Started, this, &ASubmarinePawn::OnTogglePanelInput);
+		EnhancedInput->BindAction(IA_AllStop, ETriggerEvent::Started, this, &ASubmarinePawn::OnAllStopInput);
+		EnhancedInput->BindAction(IA_TogglePilotMode, ETriggerEvent::Started, this, &ASubmarinePawn::TogglePilotMode);
 	}
 }
 
@@ -414,14 +447,45 @@ void ASubmarinePawn::OnHeadLookInput(const FInputActionValue& Value)
 	}
 
 	const FVector2D Look = Value.Get<FVector2D>();
+	if (bAssistedPiloting)
+	{
+		if (bLaunching || bAllStopLatched) return;
+		PendingMouseYawDeg += static_cast<float>(Look.X) * MouseDriveSensitivity;
+		TargetDrivePitchDeg = FMath::Clamp(TargetDrivePitchDeg + static_cast<float>(Look.Y) * MouseDriveSensitivity, -65.0f, 65.0f);
+		return;
+	}
 	TargetHeadYawDeg = FMath::Clamp(TargetHeadYawDeg + Look.X * HeadLookSensitivity, -72.0f, 72.0f);
 	TargetHeadPitchDeg = FMath::Clamp(TargetHeadPitchDeg + Look.Y * HeadLookSensitivity, -40.0f, 44.0f);
+}
+
+bool ASubmarinePawn::IsMouseDriveHeld() const
+{
+	const APlayerController* PC = Cast<APlayerController>(GetController());
+	return bAssistedPiloting && PC && PC->IsInputKeyDown(EKeys::RightMouseButton);
+}
+
+void ASubmarinePawn::OnAllStopInput()
+{
+	bAllStopLatched = true;
+	PendingMouseYawDeg = 0.0f;
+	TargetDrivePitchDeg = CurrentPitchDeg;
+	VelocityMS = FVector::ZeroVector;
+}
+
+void ASubmarinePawn::TogglePilotMode()
+{
+	bAssistedPiloting = !bAssistedPiloting;
+	bWasMouseDriving = false;
+	OnAllStopInput();
+	TargetHeadYawDeg = 0.0f;
+	TargetHeadPitchDeg = -2.0f;
 }
 
 void ASubmarinePawn::OnRecenterHeadInput()
 {
 	TargetHeadYawDeg = 0.0f;
 	TargetHeadPitchDeg = -2.0f;
+	if (bAssistedPiloting) TargetDrivePitchDeg = 0.0f;
 }
 
 void ASubmarinePawn::OnTogglePanelInput()
@@ -583,27 +647,62 @@ void ASubmarinePawn::UpdateSubmarinePhysics(float DeltaTime)
 	const FVector ActorLocCm = GetActorLocation();
 	const FOceanWaveSampler::FSampleResult CenterWave = FOceanWaveSampler::SampleSurfaceHeight(World, ActorLocCm, WaveParams);
 	const float WaterSurfaceZCm = CenterWave.SurfaceZ;
+	LastWaterSurfaceZCm = WaterSurfaceZCm;
 	const float FreeboardTargetZCm = WaterSurfaceZCm + 55.0f;
 
-	// Heading yaw
-	HeadingDeg = FRotator::NormalizeAxis(HeadingDeg + YawInputFrame * MaxYawRateDegS * DeltaTime);
+	// Hold-to-drive: RMB moves along the actual hull attitude; on release
+	// preserve the observation attitude and stop instead of coasting past it.
+	const bool bMouseHeld = IsMouseDriveHeld();
+	const bool bAnyMotionKey = FMath::Abs(ForwardInputFrame) > 0.01f ||
+		FMath::Abs(YawInputFrame) > 0.01f || FMath::Abs(VerticalInputFrame) > 0.01f;
+	const APlayerController* PC = Cast<APlayerController>(GetController());
+	const bool bRightButtonDown = PC && PC->IsInputKeyDown(EKeys::RightMouseButton);
+	if (bAllStopLatched && !bRightButtonDown && !bAnyMotionKey &&
+		(!PC || !PC->IsInputKeyDown(EKeys::SpaceBar)))
+	{
+		bAllStopLatched = false;
+	}
+	const bool bDriving = bMouseHeld && !bAllStopLatched;
+	if (bWasMouseDriving && !bDriving)
+	{
+		TargetDrivePitchDeg = CurrentPitchDeg;
+		VelocityMS = FVector::ZeroVector;
+	}
+	bWasMouseDriving = bDriving;
+	const float TurnInput = bAllStopLatched ? 0.0f : YawInputFrame;
+	const float MouseTurn = bDriving ? PendingMouseYawDeg : 0.0f;
+	PendingMouseYawDeg = 0.0f;
+	HeadingDeg = FRotator::NormalizeAxis(HeadingDeg + TurnInput * MaxYawRateDegS * DeltaTime + MouseTurn);
 	const FRotator YawRot(0.0f, HeadingDeg, 0.0f);
 	const FVector ForwardXY = YawRot.Vector();
 
-	// Target thruster velocity
+	// Keyboard remains usable independently; Q/E override vertical thrust.
+	const float Thrust = bAllStopLatched ? 0.0f : (FMath::Abs(ForwardInputFrame) > 0.01f ? ForwardInputFrame : (bDriving ? 1.0f : 0.0f));
+	const float Vertical = bAllStopLatched ? 0.0f : VerticalInputFrame;
 	const float SpeedCap = MaxForwardSpeedMS * (bBoostHeld ? BoostMultiplier : 1.0f);
-	const FVector TargetHorizontalVel = ForwardXY * (ForwardInputFrame * SpeedCap);
-	const float TargetVerticalVel = VerticalInputFrame * MaxVerticalSpeedMS;
-
-	VelocityMS.X = FMath::FInterpTo(VelocityMS.X, TargetHorizontalVel.X, DeltaTime, 2.2f);
-	VelocityMS.Y = FMath::FInterpTo(VelocityMS.Y, TargetHorizontalVel.Y, DeltaTime, 2.2f);
-	VelocityMS.Z = FMath::FInterpTo(VelocityMS.Z, TargetVerticalVel, DeltaTime, 2.6f);
+	const float SteeringPitch = bAssistedPiloting ? FMath::FInterpTo(CurrentPitchDeg, TargetDrivePitchDeg, DeltaTime, 9.0f) : 0.0f;
+	const FVector Direction = FRotator(SteeringPitch, HeadingDeg, 0.0f).Vector();
+	const FVector ThrustVel = Direction * (Thrust * SpeedCap);
+	const float TargetVerticalVel = FMath::Abs(Vertical) > 0.01f ? Vertical * MaxVerticalSpeedMS :
+		FMath::Clamp(static_cast<float>(ThrustVel.Z), -MaxVerticalSpeedMS, MaxVerticalSpeedMS);
+	const float Response = bAssistedPiloting ? 6.0f : 2.2f;
+	if (bAssistedPiloting && !bDriving && !bAnyMotionKey)
+	{
+		VelocityMS = FVector::ZeroVector;
+	}
+	else
+	{
+		VelocityMS.X = FMath::FInterpTo(VelocityMS.X, ThrustVel.X, DeltaTime, Response);
+		VelocityMS.Y = FMath::FInterpTo(VelocityMS.Y, ThrustVel.Y, DeltaTime, Response);
+		VelocityMS.Z = FMath::FInterpTo(VelocityMS.Z, TargetVerticalVel, DeltaTime, Response);
+	}
+	if (bAllStopLatched) VelocityMS = FVector::ZeroVector;
 
 	FVector NextLocCm = ActorLocCm + VelocityMS * (100.0f * DeltaTime);
 
 	// Surface buoyant wave-riding when near waterline and not actively diving
 	const bool bNearSurface = (NextLocCm.Z >= WaterSurfaceZCm - 120.0f);
-	if (bNearSurface && VerticalInputFrame >= -0.05f)
+	if (bNearSurface && TargetVerticalVel >= -0.05f)
 	{
 		const float SmoothZ = FMath::FInterpTo(NextLocCm.Z, FreeboardTargetZCm, DeltaTime, 3.0f);
 		NextLocCm.Z = FMath::Min(SmoothZ, FreeboardTargetZCm + 65.0f);
@@ -655,22 +754,32 @@ void ASubmarinePawn::UpdateSubmarinePhysics(float DeltaTime)
 		WaveRollDeg = FMath::Clamp(FMath::RadiansToDegrees(FMath::Atan2(HPort - HStbd, 320.0f)) * 0.55f, -9.0f, 9.0f);
 	}
 
-	const float DivePitchDeg = FMath::Clamp(VelocityMS.Z * 3.8f, -18.0f, 18.0f);
-	const float TurnBankDeg = FMath::Clamp(-YawInputFrame * 7.5f, -9.0f, 9.0f);
+	const float DivePitchDeg = FMath::Clamp(static_cast<float>(VelocityMS.Z) * 3.8f, -18.0f, 18.0f);
+	const float TurnBankDeg = FMath::Clamp(-TurnInput * 7.5f - MouseTurn * 0.7f, -9.0f, 9.0f);
 
-	const float TargetPitch = FMath::Lerp(DivePitchDeg, WavePitchDeg, SurfaceWeight);
-	const float TargetRoll = FMath::Lerp(TurnBankDeg, WaveRollDeg + TurnBankDeg * 0.4f, SurfaceWeight);
-
-	CurrentPitchDeg = FMath::FInterpTo(CurrentPitchDeg, TargetPitch, DeltaTime, 3.2f);
-	CurrentRollDeg = FMath::FInterpTo(CurrentRollDeg, TargetRoll, DeltaTime, 3.2f);
+	if (bAssistedPiloting)
+	{
+		// Only blend toward wave attitude while floating idle. Submerged
+		// observation holds the actual pitch, including after releasing RMB.
+		const bool bSurfaceIdle = bNearSurface && !bDriving && FMath::Abs(Thrust) < 0.01f && FMath::Abs(Vertical) < 0.01f;
+		CurrentPitchDeg = bSurfaceIdle ? FMath::FInterpTo(CurrentPitchDeg, WavePitchDeg, DeltaTime, 3.2f) : SteeringPitch;
+		CurrentRollDeg = FMath::FInterpTo(CurrentRollDeg, bSurfaceIdle ? WaveRollDeg : TurnBankDeg, DeltaTime, 5.0f);
+	}
+	else
+	{
+		const float TargetPitch = FMath::Lerp(DivePitchDeg, WavePitchDeg, SurfaceWeight);
+		const float TargetRoll = FMath::Lerp(TurnBankDeg, WaveRollDeg + TurnBankDeg * 0.4f, SurfaceWeight);
+		CurrentPitchDeg = FMath::FInterpTo(CurrentPitchDeg, TargetPitch, DeltaTime, 3.2f);
+		CurrentRollDeg = FMath::FInterpTo(CurrentRollDeg, TargetRoll, DeltaTime, 3.2f);
+	}
 
 	SetActorLocationAndRotation(NextLocCm, FRotator(CurrentPitchDeg, HeadingDeg, CurrentRollDeg));
 }
 
 void ASubmarinePawn::UpdateCameraAndYoke(float DeltaTime)
 {
-	HeadYawDeg = FMath::FInterpTo(HeadYawDeg, TargetHeadYawDeg, DeltaTime, 11.0f);
-	HeadPitchDeg = FMath::FInterpTo(HeadPitchDeg, TargetHeadPitchDeg, DeltaTime, 11.0f);
+	HeadYawDeg = FMath::FInterpTo(HeadYawDeg, bAssistedPiloting ? 0.0f : TargetHeadYawDeg, DeltaTime, 11.0f);
+	HeadPitchDeg = FMath::FInterpTo(HeadPitchDeg, bAssistedPiloting ? 0.0f : TargetHeadPitchDeg, DeltaTime, 11.0f);
 
 	if (PilotCamera)
 	{
@@ -685,15 +794,50 @@ void ASubmarinePawn::UpdateCameraAndYoke(float DeltaTime)
 	if (HelmPivot)
 	{
 		const float YokeRoll = FMath::Clamp(YawInputFrame * 24.0f, -26.0f, 26.0f);
-		const float YokePitch = FMath::Clamp(VerticalInputFrame * 14.0f - ForwardInputFrame * 6.0f, -16.0f, 16.0f);
+		const float YokePitch = FMath::Clamp(VerticalInputFrame * 14.0f - (bWasMouseDriving ? 1.0f : ForwardInputFrame) * 6.0f, -16.0f, 16.0f);
 		const FRotator CurrentHelmRot = HelmPivot->GetRelativeRotation();
 		HelmPivot->SetRelativeRotation(FMath::RInterpTo(CurrentHelmRot, FRotator(YokePitch, 0.0f, YokeRoll), DeltaTime, 8.0f));
+	}
+}
+
+void ASubmarinePawn::UpdateShallowSunFill(float WaterSurfaceZCm, float Daylight)
+{
+	if (!ShallowSunFill) return;
+	// Broad diffuse light comes down through the water, not out of the cockpit.
+	// Position it below the surface and ahead of the bow, with a long falloff.
+	const float DepthFade = 1.0f - FMath::SmoothStep(18.0f, 75.0f, CurrentDepthM);
+	const float Intensity = ShallowSunFillCandelas * Daylight * DepthFade;
+	const bool bVisible = CurrentDepthM > 0.35f && Intensity > 5.0f;
+	ShallowSunFill->SetVisibility(bVisible);
+	if (bVisible)
+	{
+		const FVector Ahead = FRotator(0.0f, HeadingDeg, 0.0f).Vector() * 1100.0f;
+		const FVector Position = GetActorLocation() + Ahead;
+		ShallowSunFill->SetWorldLocationAndRotation(
+			FVector(Position.X, Position.Y, WaterSurfaceZCm - 120.0f),
+			FRotator(-86.0f, HeadingDeg, 0.0f));
+		ShallowSunFill->SetIntensity(Intensity);
 	}
 }
 
 void ASubmarinePawn::UpdateUnderwaterOpticsAndAudio(float DeltaTime)
 {
 	const bool bUnderwaterNow = (CurrentDepthM > 0.35f);
+	float Daylight = 1.0f;
+	if (const AResearchShip* Ship = MotherShip.Get())
+	{
+		switch (Ship->GetOceanMood())
+		{
+		case EOceanMoodPreset::GoldenMorning: Daylight = 0.85f; break;
+		case EOceanMoodPreset::TropicalNoon: Daylight = 1.0f; break;
+		case EOceanMoodPreset::DramaticSunset: Daylight = 0.36f; break;
+		case EOceanMoodPreset::HeavyStormFog: Daylight = 0.18f; break;
+		case EOceanMoodPreset::MoonlitNight: Daylight = 0.0f; break;
+		default: break;
+		}
+		Daylight *= FMath::Lerp(0.45f, 1.0f, FMath::SmoothStep(2.0f, 24.0f, Ship->GetSunElevationDeg()));
+	}
+	UpdateShallowSunFill(LastWaterSurfaceZCm, Daylight);
 
 	// Audio crossfade across the waterline + subtle depth pitch drop
 	if (UnderwaterAmbienceAudio && UnderwaterAmbienceAudio->IsPlaying())
@@ -709,11 +853,16 @@ void ASubmarinePawn::UpdateUnderwaterOpticsAndAudio(float DeltaTime)
 	{
 		if (UWorld* World = GetWorld())
 		{
-			const float DepthT = FMath::Clamp(CurrentDepthM / 95.0f, 0.0f, 1.0f);
-			const FLinearColor ShallowTurquoise(0.03f, 0.24f, 0.34f);
-			const FLinearColor DeepAbyssBlue(0.004f, 0.022f, 0.055f);
+			const float DepthT = FMath::SmoothStep(18.0f, 95.0f, CurrentDepthM);
+			// Keep the sunlit shelf clear enough to see dunes 20+ m away.
+			// Color is inscattering, not an opaque blue tint on the window.
+			const FLinearColor ShallowTurquoise = FMath::Lerp(
+				FLinearColor(0.012f, 0.045f, 0.075f),
+				FLinearColor(0.12f, 0.43f, 0.50f), Daylight);
+			const FLinearColor DeepAbyssBlue(0.004f, 0.012f, 0.027f);
 			const FLinearColor UnderwaterFogColor = FMath::Lerp(ShallowTurquoise, DeepAbyssBlue, DepthT);
-			const float UnderwaterDensity = FMath::Lerp(0.024f, 0.058f, DepthT);
+			const float ShallowDensity = FMath::Lerp(0.012f, 0.0035f, Daylight);
+			const float UnderwaterDensity = FMath::Lerp(ShallowDensity, 0.058f, DepthT);
 
 			for (TActorIterator<AExponentialHeightFog> It(World); It; ++It)
 			{
@@ -753,4 +902,3 @@ float ASubmarinePawn::GetDistanceToShipMeters() const
 	}
 	return 0.0f;
 }
-

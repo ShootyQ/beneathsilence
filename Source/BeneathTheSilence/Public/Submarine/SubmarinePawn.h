@@ -87,6 +87,8 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Submarine|Telemetry")
 	bool IsLaunching() const { return bLaunching; }
 
+	bool IsAssistedPiloting() const { return bAssistedPiloting; }
+
 	UFUNCTION(BlueprintPure, Category = "Submarine|Telemetry")
 	float GetDistanceToShipMeters() const;
 
@@ -138,6 +140,10 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Submarine|Lights")
 	TObjectPtr<USpotLightComponent> StarboardFloodlight;
 
+	// Local approximation of light transmitted through the water surface.
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Submarine|Lights")
+	TObjectPtr<USpotLightComponent> ShallowSunFill;
+
 	// Audio
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Submarine|Audio")
 	TObjectPtr<UAudioComponent> CabinAmbienceAudio;
@@ -169,6 +175,12 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Submarine|Piloting")
 	float HeadLookSensitivity = 1.35f;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Submarine|Piloting")
+	float MouseDriveSensitivity = 0.20f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Submarine|Lighting")
+	float ShallowSunFillCandelas = 32000.0f;
+
 protected:
 	virtual void BeginPlay() override;
 
@@ -184,6 +196,10 @@ private:
 	void OnBoostStarted() { bBoostHeld = true; }
 	void OnBoostCompleted() { bBoostHeld = false; }
 	void OnRecenterHeadInput();
+	void OnAllStopInput();
+	void TogglePilotMode();
+	bool IsMouseDriveHeld() const;
+	void UpdateShallowSunFill(float WaterSurfaceZCm, float Daylight);
 	void OnToggleHudInput() { bShowHud = !bShowHud; }
 	void OnTogglePanelInput();
 
@@ -235,6 +251,12 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UInputAction> IA_TogglePanel;
 
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> IA_AllStop;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> IA_TogglePilotMode;
+
 	// Loaded SFX
 	UPROPERTY(Transient)
 	TObjectPtr<USoundBase> SplashSound;
@@ -265,6 +287,12 @@ private:
 	float YawInputFrame = 0.0f;
 	float VerticalInputFrame = 0.0f;
 	bool bBoostHeld = false;
+	bool bAssistedPiloting = true;
+	bool bWasMouseDriving = false;
+	bool bAllStopLatched = false;
+	float TargetDrivePitchDeg = 0.0f;
+	float PendingMouseYawDeg = 0.0f;
+	float LastWaterSurfaceZCm = 0.0f;
 
 	// Submarine motion state
 	FVector VelocityMS = FVector::ZeroVector;
@@ -286,4 +314,3 @@ private:
 	float TargetHeadPitchDeg = -2.0f;
 	float SonarPulseAlpha = 0.0f;
 };
-

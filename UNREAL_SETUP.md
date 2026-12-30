@@ -66,3 +66,13 @@ The sand material uses real terrain geometry for dunes, normal-mapped small ripp
 Generated Unreal assets and the level are local until explicitly added to Git. The scripts are tracked and reproducible; only the editor can create the final assets. To validate geometry without Unreal, run `python Tools/UE5/test_seabed_geometry.py`. 
 
 **Editor verification:** Check the output log for import and material warnings, visually confirm the lighting and ripple scale, dive toward a bank and check floor clearance, and check FPS. This script has not been run in Unreal Editor here; its GLB was independently imported in Blender.
+
+## Phase 3.1 — Assisted submarine driving and sunlit shelf optics
+
+No map regeneration or reimport is needed after pulling this update: rebuild the C++ editor module with Unreal closed, reopen the current map and launch the sub.
+
+- Hold RMB and move the mouse to turn and pitch the actual hull. Forward thrust is automatic. Release RMB to stop and hold the current heading, pitch and depth while submerged.
+- W/S forward/reverse, A/D turn, Q/E direct vertical thrusters, Shift boost. R levels/recenters the view. Space all-stop; release movement keys and RMB to rearm. F8 toggles back to the original keyboard thrust and RMB free-look mode. C and all other cockpit functions remain in place.
+- Shallow water fog is substantially lighter in daylight, with a local broad transmitted-sunlight fill under the waves. The fill fades from 18–75 m and is disabled at night, on recovery and while above water. The existing surface mood is restored on surfacing. No changes to the shelf mesh or coral placement.
+
+Visual and input acceptance checks: launch at Morning/Noon, verify the shelf is visible at 7–20 m; hold RMB and aim down/up, release mid-dive and confirm stable heading/pitch/depth; press Space while holding RMB and confirm no restart until released; verify Q/E, F8, C and F9; compare night and daylight. Actual Unreal C++ build/render must be validated on a UE machine.
