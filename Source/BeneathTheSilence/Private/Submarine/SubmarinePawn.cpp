@@ -27,6 +27,7 @@
 #include "InputMappingContext.h"
 #include "InputModifiers.h"
 #include "Modules/ModuleManager.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Sound/SoundBase.h"
 
 namespace
@@ -132,6 +133,10 @@ ASubmarinePawn::ASubmarinePawn()
 	ShallowSunFill->SetInnerConeAngle(58.0f);
 	ShallowSunFill->SetOuterConeAngle(78.0f);
 	ShallowSunFill->SetCastShadows(false);
+	// Channel 1 is reserved for the shelf; the cabin stays on channel 0.
+	ShallowSunFill->LightingChannels.bChannel0 = false;
+	ShallowSunFill->LightingChannels.bChannel1 = true;
+	ShallowSunFill->LightingChannels.bChannel2 = false;
 	ShallowSunFill->SetVolumetricScatteringIntensity(0.35f);
 	ShallowSunFill->SetVisibility(false);
 
@@ -299,6 +304,7 @@ void ASubmarinePawn::RequestRecoverToShip()
 	PendingMouseYawDeg = 0.0f;
 	VelocityMS = FVector::ZeroVector;
 	if (ShallowSunFill) ShallowSunFill->SetVisibility(false);
+	if (ShelfMaterial) ShelfMaterial->SetScalarParameterValue(TEXT("ShelfDaylight"), 0.0f);
 
 	if (CabinAmbienceAudio)
 	{
@@ -594,6 +600,7 @@ void ASubmarinePawn::UpdateLaunchDrop(float DeltaTime)
 void ASubmarinePawn::FindSeabed()
 {
 	SeabedComponent.Reset();
+	ShelfMaterial = nullptr;
 	if (UWorld* World = GetWorld())
 	{
 		for (TActorIterator<AStaticMeshActor> It(World); It; ++It)
@@ -601,6 +608,13 @@ void ASubmarinePawn::FindSeabed()
 			if (It->ActorHasTag(FName(TEXT("BeneathSeabed"))))
 			{
 				SeabedComponent = It->GetStaticMeshComponent();
+				if (UStaticMeshComponent* Floor = SeabedComponent.Get())
+				{
+					Floor->SetLightingChannels(true, true, false);
+					ShelfMaterial = Cast<UMaterialInstanceDynamic>(Floor->GetMaterial(0));
+					if (!ShelfMaterial) ShelfMaterial = Floor->CreateDynamicMaterialInstance(0);
+					if (ShelfMaterial) ShelfMaterial->SetScalarParameterValue(TEXT("ShelfDaylight"), 0.0f);
+				}
 				break;
 			}
 		}
@@ -806,7 +820,7 @@ void ASubmarinePawn::UpdateShallowSunFill(float WaterSurfaceZCm, float Daylight)
 	// Broad diffuse light comes down through the water, not out of the cockpit.
 	// Position it below the surface and ahead of the bow, with a long falloff.
 	const float DepthFade = 1.0f - FMath::SmoothStep(18.0f, 75.0f, CurrentDepthM);
-	const float Intensity = ShallowSunFillCandelas * Daylight * DepthFade;
+	const float Intensity = ShallowSunFillCandelas * Daylight * DepthFade * FMath::Min(2.0f, ShelfDaylightStrength / 2.5f);
 	const bool bVisible = CurrentDepthM > 0.35f && Intensity > 5.0f;
 	ShallowSunFill->SetVisibility(bVisible);
 	if (bVisible)
@@ -838,6 +852,11 @@ void ASubmarinePawn::UpdateUnderwaterOpticsAndAudio(float DeltaTime)
 		Daylight *= FMath::Lerp(0.45f, 1.0f, FMath::SmoothStep(2.0f, 24.0f, Ship->GetSunElevationDeg()));
 	}
 	UpdateShallowSunFill(LastWaterSurfaceZCm, Daylight);
+	if (ShelfMaterial)
+	{
+		const float CameraDepthFade = 1.0f - FMath::SmoothStep(22.0f, 75.0f, CurrentDepthM);
+		ShelfMaterial->SetScalarParameterValue(TEXT("ShelfDaylight"), bUnderwaterNow ? ShelfDaylightStrength * Daylight * CameraDepthFade : 0.0f);
+	}
 
 	// Audio crossfade across the waterline + subtle depth pitch drop
 	if (UnderwaterAmbienceAudio && UnderwaterAmbienceAudio->IsPlaying())

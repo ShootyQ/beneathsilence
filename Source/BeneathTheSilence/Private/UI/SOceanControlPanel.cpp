@@ -375,6 +375,26 @@ void SOceanControlPanel::Construct(const FArguments& InArgs)
 										if (ASubmarinePawn* Sub = GetSubmarine()) Sub->SetSeatForeAftOffsetCm(V);
 									})
 							]
+							+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f, 0.0f, 0.0f)
+							[
+								MakeSliderRow(
+									TEXT("Shelf Daylight"),
+									TAttribute<FText>::CreateLambda([this]()
+									{
+										const ASubmarinePawn* Sub = GetSubmarine();
+										return FText::FromString(Sub ? FString::Printf(TEXT("%.1f"), Sub->GetShelfDaylightStrength()) : TEXT("--"));
+									}),
+									0.0f, 6.0f,
+									TAttribute<float>::CreateLambda([this]()
+									{
+										const ASubmarinePawn* Sub = GetSubmarine();
+										return Sub ? Sub->GetShelfDaylightStrength() : 2.5f;
+									}),
+									[this](float V)
+									{
+										if (ASubmarinePawn* Sub = GetSubmarine()) Sub->SetShelfDaylightStrength(V);
+									})
+							]
 						]
 					]
 				]

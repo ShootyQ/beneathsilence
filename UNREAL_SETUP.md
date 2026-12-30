@@ -76,3 +76,9 @@ No map regeneration or reimport is needed after pulling this update: rebuild the
 - Shallow water fog is substantially lighter in daylight, with a local broad transmitted-sunlight fill under the waves. The fill fades from 18–75 m and is disabled at night, on recovery and while above water. The existing surface mood is restored on surfacing. No changes to the shelf mesh or coral placement.
 
 Visual and input acceptance checks: launch at Morning/Noon, verify the shelf is visible at 7–20 m; hold RMB and aim down/up, release mid-dive and confirm stable heading/pitch/depth; press Space while holding RMB and confirm no restart until released; verify Q/E, F8, C and F9; compare night and daylight. Actual Unreal C++ build/render must be validated on a UE machine.
+
+## Phase 3.2 — Shelf daylight and water clarity
+
+After pulling, close Unreal and rebuild the editor target. Open the existing L_OceanShowcase map outside Play, then run **Tools → Execute Python Script... → Tools/UE5/setup_phase3_lighting.py** once. This only replaces the tagged shelf's material and disables the ocean's stock underwater post-process overlay (the submarine's own depth-graded fog remains); it does not regenerate terrain or alter water waves, ship, cockpit, collision or coral. The original material asset is preserved.
+
+Launch the sub, select Morning/Noon and adjust **Shelf Daylight** (0–6) in the existing right-hand panel. Default 2.5. The sand's texture-aware diffuse illumination approximation dims with actual terrain depth, camera depth, and time of day, and resets on recovery. The supplementary spotlight uses a dedicated lighting channel for the floor. If the ocean overlay could not be changed, disable MainOcean → Underwater Post Process Settings → Enabled manually; re-enable it to restore the original effect. Check Unreal Output Log for material compile or script errors. The Unreal runtime needs visual confirmation.

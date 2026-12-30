@@ -10,6 +10,7 @@ class UAudioComponent;
 class UCameraComponent;
 class UInputAction;
 class UInputMappingContext;
+class UMaterialInstanceDynamic;
 class UPointLightComponent;
 class USceneComponent;
 class USoundBase;
@@ -88,6 +89,9 @@ public:
 	bool IsLaunching() const { return bLaunching; }
 
 	bool IsAssistedPiloting() const { return bAssistedPiloting; }
+
+	float GetShelfDaylightStrength() const { return ShelfDaylightStrength; }
+	void SetShelfDaylightStrength(float Value) { ShelfDaylightStrength = FMath::Clamp(Value, 0.0f, 6.0f); }
 
 	UFUNCTION(BlueprintPure, Category = "Submarine|Telemetry")
 	float GetDistanceToShipMeters() const;
@@ -179,7 +183,11 @@ public:
 	float MouseDriveSensitivity = 0.20f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Submarine|Lighting")
-	float ShallowSunFillCandelas = 32000.0f;
+	float ShallowSunFillCandelas = 96000.0f;
+
+	// Artistic diffuse daylight term on the sand material, not a light source.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Submarine|Lighting")
+	float ShelfDaylightStrength = 2.5f;
 
 protected:
 	virtual void BeginPlay() override;
@@ -273,6 +281,9 @@ private:
 	// Optional generated shelf, reset whenever the sub launches.
 	UPROPERTY(Transient)
 	TWeakObjectPtr<UStaticMeshComponent> SeabedComponent;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> ShelfMaterial;
 
 	// Launch animation state
 	bool bLaunching = false;
