@@ -521,7 +521,7 @@ void AResearchShip::StepRigidBodyHydrodynamics(float SubDt)
 
 	const float PropSubmersion = FMath::Clamp(SubmergedHullFraction * 1.4f, 0.15f, 1.0f);
 	const FVector ThrustLocal(ThrustN * PropSubmersion, 0.0f, 0.0f);
-	const FVector PropArmLocal(-15.0f, 0.0f, -1.4f) - CoGLocalM;
+	const FVector PropArmLocal = FVector(-15.0f, 0.0f, -1.4f) - CoGLocalM;
 	TotalForceWorld += ShipQuat.RotateVector(ThrustLocal);
 	TotalTorqueLocal += FVector::CrossProduct(PropArmLocal, ThrustLocal) * 0.25f;
 
