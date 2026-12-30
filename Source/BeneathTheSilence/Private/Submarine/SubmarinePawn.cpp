@@ -14,6 +14,9 @@
 #include "Engine/ExponentialHeightFog.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshActor.h"
+#include "CollisionQueryParams.h"
+#include "Engine/HitResult.h"
 #include "EngineUtils.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
@@ -226,6 +229,7 @@ void ASubmarinePawn::LoadCockpitAssets()
 void ASubmarinePawn::BeginSternLaunch(AResearchShip* InMotherShip, const FVector& DropStartCm, const FVector& WaterTargetCm, const FRotator& LaunchYaw)
 {
 	MotherShip = InMotherShip;
+	FindSeabed();
 	LaunchStartCm = DropStartCm;
 	LaunchTargetCm = WaterTargetCm;
 	LaunchElapsed = 0.0f;
@@ -523,6 +527,50 @@ void ASubmarinePawn::UpdateLaunchDrop(float DeltaTime)
 	}
 }
 
+void ASubmarinePawn::FindSeabed()
+{
+	SeabedComponent.Reset();
+	if (UWorld* World = GetWorld())
+	{
+		for (TActorIterator<AStaticMeshActor> It(World); It; ++It)
+		{
+			if (It->ActorHasTag(FName(TEXT("BeneathSeabed"))))
+			{
+				SeabedComponent = It->GetStaticMeshComponent();
+				break;
+			}
+		}
+	}
+}
+
+float ASubmarinePawn::GetSeabedClearanceZ(const FVector& PositionCm) const
+{
+	// Retain the original deep-water limit outside the generated shelf.
+	float MinimumZ = -11600.0f;
+	UStaticMeshComponent* Floor = SeabedComponent.Get();
+	if (!Floor)
+	{
+		return MinimumZ;
+	}
+	const FCollisionQueryParams Params(SCENE_QUERY_STAT(SubSeabed), true);
+	// Five point footprint samples keep both bow and flanks above steep banks.
+	static const FVector Offsets[] = {
+		FVector::ZeroVector, FVector(200,0,0), FVector(-200,0,0),
+		FVector(0,200,0), FVector(0,-200,0)
+	};
+	for (const FVector& Offset : Offsets)
+	{
+		const FVector Point = PositionCm + Offset;
+		FHitResult Hit;
+		if (Floor->LineTraceComponent(
+			Hit, FVector(Point.X, Point.Y, 1000), FVector(Point.X, Point.Y, -12100), Params))
+		{
+			MinimumZ = FMath::Max(MinimumZ, static_cast<float>(Hit.ImpactPoint.Z) + 145.0f);
+		}
+	}
+	return MinimumZ;
+}
+
 void ASubmarinePawn::UpdateSubmarinePhysics(float DeltaTime)
 {
 	const UWorld* World = GetWorld();
@@ -569,8 +617,23 @@ void ASubmarinePawn::UpdateSubmarinePhysics(float DeltaTime)
 		NextLocCm.Z = FreeboardTargetZCm + 40.0f;
 	}
 
-	// Keep safely above deep seafloor optical floor (-116 m)
-	NextLocCm.Z = FMath::Max(NextLocCm.Z, -11600.0f);
+	// Prevent tunnelling through the rounded seabed without changing pilot inputs.
+	// If a rising bank would intersect the sub, stop horizontal movement rather
+	// than abruptly catapulting up the slope. The pilot can then ascend.
+	float FloorZ = GetSeabedClearanceZ(NextLocCm);
+	if (NextLocCm.Z < FloorZ && FloorZ > ActorLocCm.Z + 15.0f)
+	{
+		NextLocCm.X = ActorLocCm.X;
+		NextLocCm.Y = ActorLocCm.Y;
+		VelocityMS.X = 0.0f;
+		VelocityMS.Y = 0.0f;
+		FloorZ = GetSeabedClearanceZ(NextLocCm);
+	}
+	if (NextLocCm.Z < FloorZ)
+	{
+		NextLocCm.Z = FloorZ;
+		VelocityMS.Z = FMath::Max(0.0, VelocityMS.Z);
+	}
 
 	CurrentDepthM = FMath::Max(0.0f, (WaterSurfaceZCm - NextLocCm.Z) * 0.01f);
 	CurrentSpeedMS = VelocityMS.Size();
@@ -690,3 +753,4 @@ float ASubmarinePawn::GetDistanceToShipMeters() const
 	}
 	return 0.0f;
 }
+

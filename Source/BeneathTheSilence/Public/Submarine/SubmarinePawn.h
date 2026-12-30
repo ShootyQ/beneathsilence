@@ -189,6 +189,8 @@ private:
 
 	void UpdateLaunchDrop(float DeltaTime);
 	void UpdateSubmarinePhysics(float DeltaTime);
+	float GetSeabedClearanceZ(const FVector& PositionCm) const;
+	void FindSeabed();
 	void UpdateCameraAndYoke(float DeltaTime);
 	void UpdateUnderwaterOpticsAndAudio(float DeltaTime);
 	void PlayOneShot(USoundBase* Sound, float Volume = 0.85f, float Pitch = 1.0f);
@@ -246,6 +248,10 @@ private:
 	UPROPERTY(Transient)
 	TWeakObjectPtr<AResearchShip> MotherShip;
 
+	// Optional generated shelf, reset whenever the sub launches.
+	UPROPERTY(Transient)
+	TWeakObjectPtr<UStaticMeshComponent> SeabedComponent;
+
 	// Launch animation state
 	bool bLaunching = false;
 	bool bSplashPlayed = false;
@@ -280,3 +286,4 @@ private:
 	float TargetHeadPitchDeg = -2.0f;
 	float SonarPulseAlpha = 0.0f;
 };
+

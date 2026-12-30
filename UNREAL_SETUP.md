@@ -49,3 +49,20 @@ This automatically imports R/V Savvy (`the_savvy_research.glb`) with Nanite, imp
 ## 5. Quick Tuning Notes
 - If R/V Savvy's bow faces backwards or sits slightly high/low on your UE 5.9 glTF import, select **`RV_Savvy`** in the Outliner and adjust **`Mesh Yaw Offset Deg`** (`0` / `90` / `180` / `-90`) and **`Waterline Offset Cm`** right in the Details panel — it updates live in the viewport!
 - When you're ready for Phases 2–4 (coral reefs, fish schools, Cockpit 07 v2), run `py Tools/UE5/import_all_raw_assets.py` to batch-import the rest of `RawAssets/`.
+
+
+## Phase 3 — Sunlit sandy seabed (no coral yet)
+
+Keep the existing map; do **not** rerun the Phase 1 map creator just to add the seabed.
+
+1. Close Unreal Editor, pull `main-unrealengine`, and rebuild the C++ editor module (floor-clearance code changed).
+2. Open `L_OceanShowcase`.
+3. Run **Tools → Execute Python Script...** and choose `Tools/UE5/setup_phase3_seabed.py`.
+4. The script saves a 500 × 500 m shelf in the current level. It generates a GLB and two seamless sand texture inputs in `Saved/SeabedBuild`, imports them under `/Game/Assets/Seabed`, and replaces only actors tagged `BeneathSeabed` on a repeat run.
+5. Play, launch the submarine with F9, and dive around 10–25 m. The original ship spawn is over approximately 22–25 m of water; rounded bare reef banks rise to about 8–14 m below sea level. The outer shelf smoothly slopes down to the existing -120 m backdrop.
+
+The sand material uses real terrain geometry for dunes, normal-mapped small ripples, fine grain, broad cream/beige variation, and a subtle animated daylight caustic modulation. If the editor's material graph API rejects the optional caustics material, it leaves the embedded GLB PBR sand material in place. No coral or fish are placed. The existing submarine controls, cockpit and ship remain unchanged. The submarine samples the tagged terrain collision mesh for floor clearance, retaining its original deep floor limit outside the shelf.
+
+Generated Unreal assets and the level are local until explicitly added to Git. The scripts are tracked and reproducible; only the editor can create the final assets. To validate geometry without Unreal, run `python Tools/UE5/test_seabed_geometry.py`. 
+
+**Editor verification:** Check the output log for import and material warnings, visually confirm the lighting and ripple scale, dive toward a bank and check floor clearance, and check FPS. This script has not been run in Unreal Editor here; its GLB was independently imported in Blender.
