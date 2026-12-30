@@ -183,7 +183,7 @@ public:
 	float MouseDriveSensitivity = 0.20f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Submarine|Lighting")
-	float ShallowSunFillCandelas = 96000.0f;
+	float ShallowSunFillCandelas = 0.0f; // Disabled until water optics are calibrated.
 
 	// Artistic diffuse daylight term on the sand material, not a light source.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Submarine|Lighting")
@@ -191,6 +191,7 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
 	void LoadCockpitAssets();
@@ -208,6 +209,7 @@ private:
 	void TogglePilotMode();
 	bool IsMouseDriveHeld() const;
 	void UpdateShallowSunFill(float WaterSurfaceZCm, float Daylight);
+	void SetUnderwaterVolumetricGuard(bool bActive);
 	void OnToggleHudInput() { bShowHud = !bShowHud; }
 	void OnTogglePanelInput();
 
@@ -313,6 +315,7 @@ private:
 	float CurrentDepthM = 0.0f;
 	float CurrentSpeedMS = 0.0f;
 	bool bWasUnderwater = false;
+	int32 SavedVolumetricFog = INDEX_NONE;
 
 	// First-person cockpit camera & head-look
 	bool bPanoramicView = false;

@@ -18,6 +18,7 @@
 #include "CollisionQueryParams.h"
 #include "Engine/HitResult.h"
 #include "Engine/Scene.h"
+#include "HAL/IConsoleManager.h"
 #include "EngineUtils.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
@@ -81,6 +82,17 @@ ASubmarinePawn::ASubmarinePawn()
 	PilotCamera->SetupAttachment(SubRoot);
 	PilotCamera->SetRelativeLocation(FullCockpitEyeCm);
 	PilotCamera->FieldOfView = FullCockpitFov;
+	// Prevent eye adaptation and bloom from blowing out the view on immersion.
+	// The project uses extended luminance range, so these values are EV100.
+	PilotCamera->PostProcessBlendWeight = 1.0f;
+	PilotCamera->PostProcessSettings.bOverride_AutoExposureMinBrightness = true;
+	PilotCamera->PostProcessSettings.bOverride_AutoExposureMaxBrightness = true;
+	PilotCamera->PostProcessSettings.AutoExposureMinBrightness = 1.5f;
+	PilotCamera->PostProcessSettings.AutoExposureMaxBrightness = 1.5f;
+	PilotCamera->PostProcessSettings.bOverride_AutoExposureBias = true;
+	PilotCamera->PostProcessSettings.AutoExposureBias = 0.0f;
+	PilotCamera->PostProcessSettings.bOverride_BloomIntensity = true;
+	PilotCamera->PostProcessSettings.BloomIntensity = 0.10f;
 
 	// Warm tactical cockpit interior lighting
 	CabinOverheadLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("CabinOverheadLight"));
@@ -111,7 +123,7 @@ ASubmarinePawn::ASubmarinePawn()
 		Spot->SetAttenuationRadius(9500.0f);
 		Spot->SetInnerConeAngle(16.0f);
 		Spot->SetOuterConeAngle(36.0f);
-		Spot->SetVolumetricScatteringIntensity(4.5f);
+		Spot->SetVolumetricScatteringIntensity(0.15f);
 		Spot->SetCastShadows(false);
 		return Spot;
 	};
@@ -137,7 +149,7 @@ ASubmarinePawn::ASubmarinePawn()
 	ShallowSunFill->LightingChannels.bChannel0 = false;
 	ShallowSunFill->LightingChannels.bChannel1 = true;
 	ShallowSunFill->LightingChannels.bChannel2 = false;
-	ShallowSunFill->SetVolumetricScatteringIntensity(0.35f);
+	ShallowSunFill->SetVolumetricScatteringIntensity(0.0f);
 	ShallowSunFill->SetVisibility(false);
 
 	// Submarine audio layers
@@ -173,6 +185,13 @@ void ASubmarinePawn::BeginPlay()
 	LoadCockpitAssets();
 	HeadingDeg = GetActorRotation().Yaw;
 	RegisterInputContext();
+}
+
+void ASubmarinePawn::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	SetUnderwaterVolumetricGuard(false);
+	if (ShelfMaterial) ShelfMaterial->SetScalarParameterValue(TEXT("ShelfDaylight"), 0.0f);
+	Super::EndPlay(EndPlayReason);
 }
 
 void ASubmarinePawn::PossessedBy(AController* NewController)
@@ -298,6 +317,7 @@ void ASubmarinePawn::RequestRecoverToShip()
 	}
 
 	bLaunching = false;
+	SetUnderwaterVolumetricGuard(false);
 	bWasUnderwater = false;
 	bWasMouseDriving = false;
 	bAllStopLatched = false;
@@ -814,29 +834,37 @@ void ASubmarinePawn::UpdateCameraAndYoke(float DeltaTime)
 	}
 }
 
-void ASubmarinePawn::UpdateShallowSunFill(float WaterSurfaceZCm, float Daylight)
+void ASubmarinePawn::UpdateShallowSunFill(float /*WaterSurfaceZCm*/, float /*Daylight*/)
 {
-	if (!ShallowSunFill) return;
-	// Broad diffuse light comes down through the water, not out of the cockpit.
-	// Position it below the surface and ahead of the bow, with a long falloff.
-	const float DepthFade = 1.0f - FMath::SmoothStep(18.0f, 75.0f, CurrentDepthM);
-	const float Intensity = ShallowSunFillCandelas * Daylight * DepthFade * FMath::Min(2.0f, ShelfDaylightStrength / 2.5f);
-	const bool bVisible = CurrentDepthM > 0.35f && Intensity > 5.0f;
-	ShallowSunFill->SetVisibility(bVisible);
-	if (bVisible)
+	// Keep the component for later lighting calibration, but completely
+	// disable the high-output moving spotlight while isolating the whiteout.
+	if (ShallowSunFill) ShallowSunFill->SetVisibility(false);
+}
+
+void ASubmarinePawn::SetUnderwaterVolumetricGuard(bool bActive)
+{
+	// Disable froxel light accumulation during underwater exploration; keep
+	// ordinary exponential distance fog. Restore the exact prior setting on
+	// surface, recovery or leaving PIE. This isolates a possible whiteout cause.
+	IConsoleVariable* Variable = IConsoleManager::Get().FindConsoleVariable(TEXT("r.VolumetricFog"));
+	if (!Variable) return;
+	if (bActive && SavedVolumetricFog == INDEX_NONE)
 	{
-		const FVector Ahead = FRotator(0.0f, HeadingDeg, 0.0f).Vector() * 1100.0f;
-		const FVector Position = GetActorLocation() + Ahead;
-		ShallowSunFill->SetWorldLocationAndRotation(
-			FVector(Position.X, Position.Y, WaterSurfaceZCm - 120.0f),
-			FRotator(-86.0f, HeadingDeg, 0.0f));
-		ShallowSunFill->SetIntensity(Intensity);
+		SavedVolumetricFog = Variable->GetInt();
+		Variable->Set(0, ECVF_SetByCode);
+	}
+	else if (!bActive && SavedVolumetricFog != INDEX_NONE)
+	{
+		Variable->Set(SavedVolumetricFog, ECVF_SetByCode);
+		SavedVolumetricFog = INDEX_NONE;
 	}
 }
 
 void ASubmarinePawn::UpdateUnderwaterOpticsAndAudio(float DeltaTime)
 {
 	const bool bUnderwaterNow = (CurrentDepthM > 0.35f);
+	SetUnderwaterVolumetricGuard(bUnderwaterNow);
+	const float Immersion = FMath::SmoothStep(0.1f, 1.8f, CurrentDepthM);
 	float Daylight = 1.0f;
 	if (const AResearchShip* Ship = MotherShip.Get())
 	{
@@ -855,7 +883,10 @@ void ASubmarinePawn::UpdateUnderwaterOpticsAndAudio(float DeltaTime)
 	if (ShelfMaterial)
 	{
 		const float CameraDepthFade = 1.0f - FMath::SmoothStep(22.0f, 75.0f, CurrentDepthM);
-		ShelfMaterial->SetScalarParameterValue(TEXT("ShelfDaylight"), bUnderwaterNow ? ShelfDaylightStrength * Daylight * CameraDepthFade : 0.0f);
+		// Keep the artist's 0–6 control, but map it to a bounded ambient
+		// term rather than letting the floor become a giant light emitter.
+		const float SafeAmbient = FMath::Clamp(ShelfDaylightStrength * 0.12f, 0.0f, 0.72f);
+		ShelfMaterial->SetScalarParameterValue(TEXT("ShelfDaylight"), SafeAmbient * Daylight * CameraDepthFade * Immersion);
 	}
 
 	// Audio crossfade across the waterline + subtle depth pitch drop
@@ -877,10 +908,10 @@ void ASubmarinePawn::UpdateUnderwaterOpticsAndAudio(float DeltaTime)
 			// Color is inscattering, not an opaque blue tint on the window.
 			const FLinearColor ShallowTurquoise = FMath::Lerp(
 				FLinearColor(0.012f, 0.045f, 0.075f),
-				FLinearColor(0.12f, 0.43f, 0.50f), Daylight);
+				FLinearColor(0.025f, 0.12f, 0.16f), Daylight);
 			const FLinearColor DeepAbyssBlue(0.004f, 0.012f, 0.027f);
 			const FLinearColor UnderwaterFogColor = FMath::Lerp(ShallowTurquoise, DeepAbyssBlue, DepthT);
-			const float ShallowDensity = FMath::Lerp(0.012f, 0.0035f, Daylight);
+			const float ShallowDensity = FMath::Lerp(0.008f, 0.0018f, Daylight);
 			const float UnderwaterDensity = FMath::Lerp(ShallowDensity, 0.058f, DepthT);
 
 			for (TActorIterator<AExponentialHeightFog> It(World); It; ++It)
