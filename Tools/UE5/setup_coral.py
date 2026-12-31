@@ -6,6 +6,7 @@ PROJECT=Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir
 sys.path.insert(0,str(PROJECT/"Tools"/"UE5"))
 from reef_obj import convert
 from setup_phase3_seabed import import_asset, MAP
+from coral_materials import source_for, make_material, bind_material
 DEST="/Game/Assets/CoralColonies"
 TAG="BeneathCoralColonies"
 # Order corresponds to in-game species sizes, not arbitrary directory order.
@@ -50,16 +51,13 @@ def install():
     if not cls: raise RuntimeError("Rebuild the C++ editor target and restart Unreal first.")
     meshes=[]; performance_ok=True
     for name,phrase in SPECIES:
-        matches=[p for p in raw.glob("*/**/*.obj") if phrase.lower() in p.stem.lower()]
-        if len(matches)!=1:
-            raise RuntimeError("Expected one textured OBJ for "+phrase+", found "+str(len(matches)))
+        obj=source_for(raw,phrase)
         glb=work/(name+".glb")
-        triangles,size=convert(matches[0],glb)
+        triangles,size=convert(obj,glb)
         mesh=import_asset(glb,DEST+"/"+name,unreal.StaticMesh)
-        if not mesh.get_material(0):
-            raise RuntimeError("No imported material for "+name)
         log("%s: %d triangles, source dimensions %s"%(name,triangles,size))
         if triangles>=2500 and not lods(mesh,triangles): performance_ok=False
+        bind_material(mesh,make_material(name,obj))
         if not unreal.EditorAssetLibrary.save_loaded_asset(mesh):
             raise RuntimeError("Save failed: "+name)
         meshes.append(mesh)
