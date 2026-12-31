@@ -29,6 +29,7 @@ private:
 	EVisibility GetBodyVisibility() const;
 
 	TSharedRef<SWidget> MakeSectionHeader(const FString& Title);
+	TSharedRef<SWidget> MakeCameraModeButton(const FString& Label, EShipCameraMode Mode);
 	TSharedRef<SWidget> MakeSeaStateButton(const FString& Label, EOceanSeaState Preset);
 	TSharedRef<SWidget> MakeMoodButton(const FString& Label, EOceanMoodPreset Preset);
 	TSharedRef<SWidget> MakeSliderRow(

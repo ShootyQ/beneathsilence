@@ -121,11 +121,11 @@ void ABeneathHUD::DrawHUD()
 	DrawText(Line3, SlamG > 0.35f ? FLinearColor(1.0f, 0.56f, 0.34f, 1.0f) : FLinearColor(0.76f, 0.90f, 0.96f, 1.0f), PanelX + 14.0f, PanelY + 90.0f, BodyFont, 1.0f, false);
 	DrawText(Line4, FLinearColor(0.95f, 0.85f, 0.54f, 1.0f), PanelX + 14.0f, PanelY + 118.0f, BodyFont, 1.0f, false);
 	DrawText(Line5, Ship->IsUsingWaterPlugin() ? FLinearColor(0.38f, 0.92f, 0.72f, 1.0f) : FLinearColor(0.92f, 0.68f, 0.35f, 1.0f), PanelX + 14.0f, PanelY + 144.0f, BodyFont, 1.0f, false);
-	DrawText(TEXT("F9 Launch Sub   |   1-6 Sea State   |   Tab Controls Panel"), FLinearColor(0.45f, 0.88f, 0.98f, 0.98f), PanelX + 14.0f, PanelY + 172.0f, BodyFont, 0.95f, false);
+	DrawText(FString::Printf(TEXT("F9 Launch Sub  |  V Cam: %s  |  Tab Panel"), *Ship->GetCameraModeName()), FLinearColor(0.45f, 0.88f, 0.98f, 0.98f), PanelX + 14.0f, PanelY + 172.0f, BodyFont, 0.95f, false);
 
-	DrawRect(FLinearColor(0.02f, 0.05f, 0.09f, 0.68f), PanelX, HelpY, 790.0f, 28.0f);
+	DrawRect(FLinearColor(0.02f, 0.05f, 0.09f, 0.68f), PanelX, HelpY, 860.0f, 28.0f);
 	DrawText(
-		TEXT("W/S Throttle  |  A/D Rudder  |  SPACE Stop  |  RMB Orbit  |  Scroll Zoom  |  1-6 Waves  |  T Mood  |  F9 Launch Sub  |  H Hide"),
+		TEXT("W/S Throttle  |  A/D Rudder  |  SPACE Stop  |  V Camera  |  RMB Look  |  Scroll Zoom  |  1-6 Waves  |  T Mood  |  F9 Sub  |  H Hide"),
 		FLinearColor(0.78f, 0.88f, 0.94f, 0.95f),
 		PanelX + 12.0f,
 		HelpY + 6.0f,

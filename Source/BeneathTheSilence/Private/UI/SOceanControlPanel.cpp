@@ -200,6 +200,30 @@ void SOceanControlPanel::Construct(const FArguments& InArgs)
 									]
 								]
 
+								// === SHIP CAMERA ANGLE (shown at top whenever aboard R/V Savvy) ===
+								+ SVerticalBox::Slot().AutoHeight()
+								[
+									SNew(SVerticalBox)
+									.Visibility_Lambda([this]() -> EVisibility
+									{
+										return GetSubmarine() ? EVisibility::Collapsed : EVisibility::Visible;
+									})
+									+ SVerticalBox::Slot().AutoHeight()
+									[
+										MakeSectionHeader(TEXT("SHIP CAMERA  [Key V]"))
+									]
+									+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f, 0.0f, 6.0f)
+									[
+										SNew(SHorizontalBox)
+										+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f)
+										[ MakeCameraModeButton(TEXT("Sea-Level"), EShipCameraMode::SeaLevelChase) ]
+										+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f)
+										[ MakeCameraModeButton(TEXT("Bridge Deck"), EShipCameraMode::BridgeWing) ]
+										+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f)
+										[ MakeCameraModeButton(TEXT("Free Orbit"), EShipCameraMode::FreeOrbit) ]
+									]
+								]
+
 								// === SEA STATE / WAVE PICKER ===
 								+ SVerticalBox::Slot().AutoHeight()
 								[
@@ -400,7 +424,7 @@ void SOceanControlPanel::Construct(const FArguments& InArgs)
 										TAttribute<float>::CreateLambda([this]()
 										{
 											const AResearchShip* Ship = GetShip();
-											return Ship ? Ship->GetWaterlineOffsetCm() : 265.0f;
+											return Ship ? Ship->GetWaterlineOffsetCm() : 225.0f;
 										}),
 										[this](float V)
 										{
@@ -464,6 +488,35 @@ TSharedRef<SWidget> SOceanControlPanel::MakeSectionHeader(const FString& Title)
 		.Font(FCoreStyle::GetDefaultFontStyle("Bold", 9))
 		.ColorAndOpacity(FLinearColor(0.70f, 0.84f, 0.92f, 0.95f))
 		.Margin(FMargin(0.0f, 2.0f, 0.0f, 4.0f));
+}
+
+TSharedRef<SWidget> SOceanControlPanel::MakeCameraModeButton(const FString& Label, EShipCameraMode Mode)
+{
+	return SNew(SButton)
+		.HAlign(HAlign_Center)
+		.ContentPadding(FMargin(4.0f, 4.0f))
+		.ButtonColorAndOpacity_Lambda([this, Mode]() -> FSlateColor
+		{
+			const AResearchShip* Ship = GetShip();
+			const bool bActive = (Ship && Ship->GetCameraMode() == Mode);
+			return bActive
+				? FSlateColor(FLinearColor(0.18f, 0.68f, 0.56f, 0.98f))
+				: FSlateColor(FLinearColor(0.08f, 0.14f, 0.22f, 0.90f));
+		})
+		.OnClicked_Lambda([this, Mode]() -> FReply
+		{
+			if (AResearchShip* Ship = GetShip())
+			{
+				Ship->SetCameraMode(Mode);
+			}
+			return FReply::Handled();
+		})
+		[
+			SNew(STextBlock)
+			.Text(FText::FromString(Label))
+			.Font(FCoreStyle::GetDefaultFontStyle("Regular", 9))
+			.ColorAndOpacity(FLinearColor(0.92f, 0.97f, 1.0f, 1.0f))
+		];
 }
 
 TSharedRef<SWidget> SOceanControlPanel::MakeSeaStateButton(const FString& Label, EOceanSeaState Preset)
