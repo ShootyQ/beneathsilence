@@ -117,11 +117,11 @@ def install_life():
     fallbacks=[]
     for index,name in enumerate(NAMES):
         path=PROJECT/"RawAssets"/"Models"/"Fish"/(name+".glb")
-        geometry=outward_copy(path,PROJECT/"Saved"/"FishSwimBuild")
-        mesh=import_asset(geometry,DEST+("/Fish584/" if geometry!=path else "/Fish/")+name,unreal.StaticMesh)
+        geometry=outward_copy(path,PROJECT/"Saved"/"FishFix586")
+        mesh=import_asset(geometry,DEST+("/Fish586/" if geometry!=path else "/Fish/")+name,unreal.StaticMesh)
         log("Imported "+name+" bounds "+str(mesh.get_bounding_box()))
-        material_for(name,mesh,path,PROJECT/"Saved"/"FishSwimBuild",index)
-        fallbacks.append(material_for(name,mesh,path,PROJECT/"Saved"/"FishSwimBuild",index,animate=False,assign=False))
+        mat=material_for(name,mesh,path,PROJECT/"Saved"/"FishFix586",index,animate=False,assign=True)
+        fallbacks.append(mat)
         meshes.append(mesh)
     folder=PROJECT/"Saved"/"ShelfLifeBuild"
     folder.mkdir(parents=True,exist_ok=True)
@@ -141,6 +141,7 @@ def install_life():
         actor.set_editor_property("fish_meshes",meshes)
         actor.set_editor_property("ray_strength",.34)
         actor.set_editor_property("fish_color_fallbacks",fallbacks)
+        actor.set_editor_property("use_gpu_fish_bend",False)
         if rays:
             actor.set_editor_property("sun_ray_material",rays)
     except Exception:

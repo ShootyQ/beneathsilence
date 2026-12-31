@@ -44,10 +44,10 @@ def install():
             floor.static_mesh_component.set_material(0,sand)
     fallbacks=[]
     for index,name in enumerate(NAMES):
-        material_for(name,fish[index],raw/(name+".glb"),folder,index)
-        fallbacks.append(material_for(name,fish[index],raw/(name+".glb"),folder,index,animate=False,assign=False))
+        mat=material_for(name,fish[index],raw/(name+".glb"),folder,index,animate=False,assign=True)
+        fallbacks.append(mat)
     life.set_editor_property("fish_color_fallbacks",fallbacks)
-    life.set_editor_property("use_gpu_fish_bend",True)
+    life.set_editor_property("use_gpu_fish_bend",False)
     life.set_editor_property("sun_ray_material",rays)
     # Only the explicit textured coral materials, not unrelated optional props.
     seen=set()
