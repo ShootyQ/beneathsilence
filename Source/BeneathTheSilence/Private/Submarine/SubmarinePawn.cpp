@@ -1,5 +1,6 @@
 #include "Submarine/SubmarinePawn.h"
 #include "Ocean/SeabedQuery.h"
+#include "Ocean/GeologyQuery.h"
 
 #include "Ocean/OceanWaveSampler.h"
 #include "Ship/ResearchShip.h"
@@ -625,6 +626,7 @@ void ASubmarinePawn::UpdateLaunchDrop(float DeltaTime)
 void ASubmarinePawn::FindSeabed()
 {
 	BeneathSeabed::Gather(GetWorld(), SeabedComponents);
+	BeneathGeology::Gather(GetWorld(), GeologyComponents);
 	ShelfMaterial = nullptr;
 	TerrainFallbackZ = -11600.0f;
 	for (const auto& Weak : SeabedComponents)
@@ -757,6 +759,15 @@ void ASubmarinePawn::UpdateSubmarinePhysics(float DeltaTime)
 	{
 		NextLocCm.Z = FloorZ;
 		VelocityMS.Z = FMath::Max(0.0, VelocityMS.Z);
+	}
+
+	// Stop at actual rock surfaces, including walls facing sideways and cave
+	// ceilings. Keep the existing sand clearance and piloting model intact.
+	if (BeneathGeology::BlocksHull(GeologyComponents, ActorLocCm, NextLocCm,
+		FRotator(CurrentPitchDeg, HeadingDeg, CurrentRollDeg).Quaternion()))
+	{
+		NextLocCm = ActorLocCm;
+		VelocityMS = FVector::ZeroVector;
 	}
 
 	CurrentDepthM = FMath::Max(0.0f, (WaterSurfaceZCm - NextLocCm.Z) * 0.01f);

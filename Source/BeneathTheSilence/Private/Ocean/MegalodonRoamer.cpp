@@ -1,5 +1,6 @@
 #include "Ocean/MegalodonRoamer.h"
 #include "Ocean/SeabedQuery.h"
+#include "Ocean/GeologyQuery.h"
 #include "Components/SceneComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/PoseableMeshComponent.h"
@@ -29,6 +30,8 @@ bool AMegalodonRoamer::FindRoute(float HalfHeightCm)
 {
 	BeneathSeabed::FTiles Floors;
 	BeneathSeabed::Gather(GetWorld(), Floors);
+	BeneathGeology::FSolids Rocks;
+	BeneathGeology::Gather(GetWorld(), Rocks);
 	if (Floors.IsEmpty()) return false;
 	const FVector Origin = GetActorLocation();
 	const float WaterMargin = FMath::Max(550.0f, HalfHeightCm + 220.0f);
@@ -57,7 +60,8 @@ bool AMegalodonRoamer::FindRoute(float HalfHeightCm)
 					for (const FVector& Test : {P, P + Tangent * Footprint, P - Tangent * Footprint, P + Radial * (Footprint*.45f), P - Radial * (Footprint*.45f)})
 					{
 						float Floor = 0.0f;
-						if (!BeneathSeabed::Sample(Floors,Test,Floor) || Floor > NeedFloor)
+						if (!BeneathSeabed::Sample(Floors,Test,Floor) || Floor > NeedFloor ||
+							BeneathGeology::OverlapsBounds(Rocks, Test, FVector(300,300,HalfHeightCm+180)))
 						{
 							bSafe = false;
 							break;

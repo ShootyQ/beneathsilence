@@ -310,6 +310,8 @@ private:
 	// Optional generated shelf, reset whenever the sub launches.
 	UPROPERTY(Transient)
 	TArray<TWeakObjectPtr<UStaticMeshComponent>> SeabedComponents;
+	// Actual rock geometry, separate from floor-height traces.
+	TArray<TWeakObjectPtr<UStaticMeshComponent>> GeologyComponents;
 	float TerrainFallbackZ = -11600.0f;
 
 	UPROPERTY(Transient)

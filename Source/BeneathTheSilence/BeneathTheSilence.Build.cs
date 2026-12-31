@@ -17,7 +17,8 @@ public class BeneathTheSilence : ModuleRules
 			"Water",
 			"Slate",
 			"SlateCore",
-			"AssetRegistry"
+			"AssetRegistry",
+			"PhysicsCore"
 		});
 
 		PrivateDependencyModuleNames.AddRange(new string[]
