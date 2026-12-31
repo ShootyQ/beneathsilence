@@ -19,5 +19,8 @@ private:
 	void DrawManta(const ASubmarinePawn* Sub);
 	UPROPERTY(Transient)
 	TObjectPtr<UTexture2D> MantaTexture;
+	void DrawCanopyReflections(const ASubmarinePawn* Sub, float W, float H, float Base);
+	UPROPERTY(Transient)
+	TObjectPtr<UTexture2D> CanopyTexture;
 	bool bMantaLoadAttempted = false;
 };

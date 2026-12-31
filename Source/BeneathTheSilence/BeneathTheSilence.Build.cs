@@ -22,6 +22,7 @@ public class BeneathTheSilence : ModuleRules
 		});
 
 		RuntimeDependencies.Add("$(ProjectDir)/Content/Manta/Manta.png", StagedFileType.NonUFS);
+		RuntimeDependencies.Add("$(ProjectDir)/Content/Manta/Canopy.png", StagedFileType.NonUFS);
 
 		PrivateDependencyModuleNames.AddRange(new string[]
 		{

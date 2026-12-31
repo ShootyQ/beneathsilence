@@ -4,11 +4,15 @@
 #include "Engine/World.h"
 #include "Engine/Texture2D.h"
 #include "ImageUtils.h"
+#include "HAL/IConsoleManager.h"
 #include "Misc/Paths.h"
 #include "Engine/Engine.h"
 #include "GameFramework/PlayerController.h"
 #include "Ship/ResearchShip.h"
 #include "Submarine/SubmarinePawn.h"
+
+static TAutoConsoleVariable<float> CVarMantaGlass(
+	TEXT("bts.MantaGlass"), 1.f, TEXT("Manta canopy reflections: 0 off, 1 default, 3 maximum."));
 
 void ABeneathHUD::DrawHUD()
 {
@@ -150,6 +154,9 @@ void ABeneathHUD::DrawManta(const ASubmarinePawn* Sub)
 	{
 		bMantaLoadAttempted = true;
 		MantaTexture = FImageUtils::ImportFileAsTexture2D(FPaths::ProjectContentDir() / TEXT("Manta/Manta.png"));
+		CanopyTexture = FImageUtils::ImportFileAsTexture2D(FPaths::ProjectContentDir() / TEXT("Manta/Canopy.png"));
+		if (!CanopyTexture)
+			UE_LOG(LogTemp, Warning, TEXT("Manta reflections missing. Check Content/Manta/Canopy.png."));
 		if (!MantaTexture)
 			UE_LOG(LogTemp, Warning, TEXT("Manta dashboard missing. Check Content/Manta/Manta.png."));
 	}
@@ -164,6 +171,7 @@ void ABeneathHUD::DrawManta(const ASubmarinePawn* Sub)
 	const FLinearColor Aqua(0.04f, 0.90f, 1.f);
 	const FLinearColor Ice(0.65f, 0.98f, 1.f);
 	const FLinearColor Amber(1.f, 0.48f, 0.09f);
+	DrawCanopyReflections(Sub, W, H, Base);
 	if (MantaTexture)
 	{
 		DrawTexture(MantaTexture.Get(), 0, Base, W, 150*SY, 0, 0, 1, 150.f/240.f);
@@ -241,4 +249,47 @@ void ABeneathHUD::DrawManta(const ASubmarinePawn* Sub)
 	Label(FString::Printf(TEXT("HDG %03d"), FMath::RoundToInt(Sub->GetHeadingDegrees())%360), 1304, 69, 18, 110, Ice);
 	if (Sub->IsLaunching() || !Sub->IsAssistedPiloting())
 		Label(Sub->IsLaunching() ? TEXT("LAUNCH") : TEXT("MANUAL"), 840, 132, 15, 110, Amber);
+}
+
+// The two halves of Canopy.png are independent, soft-edged highlights.
+// Mirror the UVs on the right. Neither layer samples or tints the central view.
+void ABeneathHUD::DrawCanopyReflections(const ASubmarinePawn* Sub, float W, float H, float Base)
+{
+	const float Strength = FMath::Clamp(CVarMantaGlass.GetValueOnGameThread(), 0.f, 3.f);
+	if (!CanopyTexture || Strength <= 0.f) return;
+
+	const AResearchShip* Ship = Sub->GetMotherShip();
+	const float Depth = FMath::Max(0.f, Sub->GetDepthMeters());
+	float SunSide = 0.f;
+	float Day = 0.f;
+	if (Ship)
+	{
+		// Directional light yaw points away from the sun.
+		const FRotator ToSun(Ship->GetSunElevationDeg(), Ship->GetSunYawDeg() + 180.f, 0.f);
+		const FVector LocalSun = Sub->GetActorTransform().InverseTransformVectorNoScale(ToSun.Vector());
+		SunSide = float(LocalSun.Y);
+		const float Weather = Ship->GetOceanMood() == EOceanMoodPreset::MoonlitNight ? 0.04f :
+			(Ship->GetOceanMood() == EOceanMoodPreset::HeavyStormFog ? 0.24f : 1.f);
+		Day = Weather * FMath::Exp(-Depth / 42.f) *
+			FMath::Clamp(0.35f + float(LocalSun.Z)*0.65f, 0.f, 1.f);
+	}
+
+	const float Width = FMath::Min(W * 0.225f, H * 0.4f);
+	const float Rise = FMath::Sin(FMath::DegreesToRadians(Sub->GetPitchDegrees()));
+	for (int32 Side = -1; Side <= 1; Side += 2)
+	{
+		const float StartU = Side > 0 ? 1.f : 0.f;
+		const float GlintW = Width * (0.94f + 0.06f * Side * SunSide);
+		const float Glint = Strength * Day * (0.092f + 0.065f * Side * SunSide);
+		if (Glint > 0.001f)
+		{
+			DrawTexture(CanopyTexture.Get(), Side > 0 ? W-GlintW : 0.f, H*(0.01f-0.045f*Rise),
+				GlintW, H*0.49f, StartU, 0.f, -float(Side), 0.5f, FLinearColor(1.f,1.f,1.f,Glint));
+		}
+
+		// Keep the cabin lights visible at night without lighting up the abyss.
+		const float Echo = Strength * (0.091f - 0.035f*Day + 0.018f*Sub->GetSonarPulseAlpha());
+		DrawTexture(CanopyTexture.Get(), Side > 0 ? W-Width : 0.f, Base-0.31f*H,
+			Width, H*0.37f, StartU, 0.5f, -float(Side), 0.5f, FLinearColor(1.f,1.f,1.f,Echo));
+	}
 }
