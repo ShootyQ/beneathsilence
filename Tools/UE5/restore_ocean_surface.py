@@ -1,14 +1,15 @@
-"""Restore MainOcean's original UE 5.9 Water_Material_Ocean surface.
+"""Cleanly rebuild OceanWaterZone + MainOcean in L_OceanShowcase.
 
 Run inside Unreal Engine 5.9 Editor (outside Play) via:
     Tools -> Execute Python Script... -> Tools/UE5/restore_ocean_surface.py
 
 Why:
-  Switching WaterBodyOcean's SingleLayerWater material to BLEND_MASKED causes
-  UE 5.9's WaterMesh surface to disappear while the Gerstner wave solver keeps
-  running. This restores MainOcean back to Epic's original Water_Material_Ocean,
-  removes the broken masked copies under /Game/Assets/Ocean/, and saves
-  L_OceanShowcase.
+  Mutating WaterBodyOcean's water_material in-place via Python leaves UE 5.9's
+  WaterZone / WaterMeshComponent holding a stale or null material cache (making
+  the ocean mesh invisible while Gerstner waves still tick). Destroying and
+  cleanly respawning OceanWaterZone + MainOcean with the exact Phase 1 + Phase 3
+  settings forces UE 5.9 to rebuild WaterMesh + WaterInfoTexture fresh without
+  touching R/V Savvy, Archipelago tiles, Geology rocks, Corals, Fish, or Ship FX.
 """
 import unreal
 
@@ -21,10 +22,26 @@ ENGINE_OCEAN_MATERIALS = [
     "/Water/Materials/Water_Material_Ocean.Water_Material_Ocean",
     "/Water/Materials/Water_Material.Water_Material",
 ]
+ENGINE_OCEAN_WAVES = [
+    "/Water/Waves/WaterWaves_Ocean.WaterWaves_Ocean",
+    "/Water/Waves/WaterWaves_Gerstner.WaterWaves_Gerstner",
+]
 
 
 def log(msg):
     unreal.log("[RestoreOcean] " + str(msg))
+
+
+def warn(msg):
+    unreal.log_warning("[RestoreOcean] " + str(msg))
+
+
+def try_set_prop(obj, name, val):
+    try:
+        obj.set_editor_property(name, val)
+        return True
+    except Exception:
+        return False
 
 
 def find_main_ocean():
@@ -50,8 +67,36 @@ def restore():
     if not world or world.get_path_name().split(".")[0] != MAP or editor.get_game_world():
         raise RuntimeError("Open L_OceanShowcase outside Play first.")
 
-    ocean_actor, water_comp = find_main_ocean()
+    actor_sub = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
+    all_actors = list(actor_sub.get_all_level_actors())
 
+    # 1. Log current state and collect old WaterZone / WaterBodyOcean actors.
+    old_oceans = []
+    old_zones = []
+    ocean_loc = unreal.Vector(300000.0, 300000.0, 0.0)
+    zone_loc = unreal.Vector(0.0, 0.0, 0.0)
+
+    for actor in all_actors:
+        cls_name = actor.get_class().get_name()
+        label = actor.get_actor_label()
+        if "WaterBodyOcean" in cls_name or label == "MainOcean":
+            old_oceans.append(actor)
+            try:
+                ocean_loc = actor.get_actor_location()
+                comp = actor.get_water_body_component()
+                mat = comp.get_editor_property("water_material") if comp else None
+                log(f"BEFORE ocean '{label}' ({cls_name}) loc={ocean_loc} mat={mat.get_path_name() if mat else None}")
+            except Exception as exc:
+                warn(f"BEFORE ocean inspect warning: {exc}")
+        elif "WaterZone" in cls_name or label == "OceanWaterZone":
+            old_zones.append(actor)
+            try:
+                zone_loc = actor.get_actor_location()
+                log(f"BEFORE zone '{label}' ({cls_name}) loc={zone_loc}")
+            except Exception:
+                pass
+
+    # 2. Load Epic's original Ocean material & Gerstner wave asset BEFORE replacing anything.
     engine_mat = None
     for path in ENGINE_OCEAN_MATERIALS:
         loaded = unreal.EditorAssetLibrary.load_asset(path)
@@ -62,32 +107,28 @@ def restore():
     if not engine_mat:
         raise RuntimeError("Could not load /Water/Materials/Water_Material_Ocean.")
 
-    ocean_actor.modify()
-    water_comp.modify()
-    water_comp.set_editor_property("water_material", engine_mat)
-    # Also ensure the ocean actor & component are visible and unhidden.
-    try:
-        ocean_actor.set_is_temporarily_hidden_in_editor(False)
-        ocean_actor.set_actor_hidden_in_game(False)
-    except Exception:
-        pass
-    try:
-        water_comp.set_visibility(True, True)
-    except Exception:
-        pass
+    wave_asset = None
+    for path in ENGINE_OCEAN_WAVES:
+        loaded = unreal.EditorAssetLibrary.load_asset(path)
+        if loaded:
+            wave_asset = loaded
+            log("Loaded original ocean waves: " + path)
+            break
 
-    # Nudge WaterZone / WaterMesh actors in the level to refresh their render state immediately.
-    actors = unreal.get_editor_subsystem(unreal.EditorActorSubsystem).get_all_level_actors()
-    for actor in actors:
-        if "WaterZone" in actor.get_class().get_name():
-            try:
-                actor.modify()
-                if hasattr(actor, "mark_for_rebuild"):
-                    actor.mark_for_rebuild(0xFF)
-            except Exception:
-                pass
+    water_zone_cls = getattr(unreal, "WaterZone", None)
+    ocean_cls = getattr(unreal, "WaterBodyOcean", None)
+    if ocean_cls is None:
+        raise RuntimeError("WaterBodyOcean class missing — ensure the Water plugin is enabled.")
 
-    # Clean up the broken masked ocean copies so nothing can accidentally reference them.
+    # 3. Destroy stale WaterBodyOcean and WaterZone actors so WaterMesh rebuilds completely fresh.
+    for a in old_oceans:
+        log("Removing stale ocean actor: " + a.get_actor_label())
+        actor_sub.destroy_actor(a)
+    for a in old_zones:
+        log("Removing stale water zone actor: " + a.get_actor_label())
+        actor_sub.destroy_actor(a)
+
+    # 4. Clean up broken masked ocean material copies if still on disk.
     assets = unreal.EditorAssetLibrary
     asset_editor = unreal.get_editor_subsystem(unreal.AssetEditorSubsystem)
     for asset_path in BROKEN_ASSETS:
@@ -99,12 +140,86 @@ def restore():
                 except Exception:
                     pass
             if assets.delete_asset(asset_path):
-                log("Removed broken masked ocean copy: " + asset_path)
+                log("Deleted broken masked ocean copy: " + asset_path)
 
-    if not unreal.get_editor_subsystem(unreal.LevelEditorSubsystem).save_current_level():
+    # 5. Respawn fresh OceanWaterZone (20 km x 20 km) centered at origin.
+    zone = None
+    if water_zone_cls is not None:
+        zone = actor_sub.spawn_actor_from_class(water_zone_cls, unreal.Vector(0.0, 0.0, 0.0), unreal.Rotator(0.0, 0.0, 0.0))
+        if zone:
+            zone.set_actor_label("OceanWaterZone")
+            try_set_prop(zone, "zone_extent", unreal.Vector2D(2000000.0, 2000000.0))
+            try_set_prop(zone, "b_half_resolution", False)
+            log("Spawned fresh OceanWaterZone at (0, 0, 0)")
+
+    # 6. Respawn fresh MainOcean (WaterBodyOcean) with exact Phase 1 + Phase 3 configuration.
+    ocean = actor_sub.spawn_actor_from_class(ocean_cls, unreal.Vector(300000.0, 300000.0, 0.0), unreal.Rotator(0.0, 0.0, 0.0))
+    if not ocean:
+        raise RuntimeError("Failed to respawn WaterBodyOcean!")
+    ocean.set_actor_label("MainOcean")
+
+    water_comp = None
+    try:
+        water_comp = ocean.get_water_body_component()
+    except Exception:
+        water_comp = ocean.get_component_by_class(unreal.WaterBodyComponent) if hasattr(unreal, "WaterBodyComponent") else None
+
+    if not water_comp:
+        raise RuntimeError("Respawned MainOcean has no WaterBodyComponent!")
+
+    try_set_prop(water_comp, "b_affects_landscape", False)
+    try_set_prop(water_comp, "affects_landscape", False)
+    try_set_prop(water_comp, "ocean_extents", unreal.Vector2D(1500000.0, 1500000.0))
+    try_set_prop(water_comp, "channel_depth", 12000.0)
+    try_set_prop(water_comp, "target_wave_mask_depth", 2048.0)
+
+    # Prefer BlueprintCallable setter if exposed, and set property as backup.
+    if hasattr(water_comp, "set_water_material"):
+        try:
+            water_comp.set_water_material(engine_mat)
+        except Exception:
+            pass
+    try_set_prop(water_comp, "water_material", engine_mat)
+
+    if wave_asset:
+        if hasattr(ocean, "set_water_waves"):
+            try:
+                ocean.set_water_waves(wave_asset)
+            except Exception:
+                pass
+        try_set_prop(ocean, "water_waves", wave_asset)
+        try_set_prop(water_comp, "water_waves", wave_asset)
+
+    # Keep stock underwater post-process disabled (Phase 3.3 / 5.8.6 handles submarine optics).
+    try:
+        settings = water_comp.get_editor_property("underwater_post_process_settings")
+        settings.set_editor_property("enabled", False)
+        water_comp.set_editor_property("underwater_post_process_settings", settings)
+    except Exception as exc:
+        warn("Could not disable stock underwater post-process: " + str(exc))
+
+    # Re-run registration refresh so WaterMesh generates tiles right away in Editor.
+    try:
+        water_comp.on_update_body(True)
+    except Exception:
+        pass
+    try:
+        if zone:
+            zone.modify()
+        ocean.modify()
+    except Exception:
+        pass
+
+    final_mat = water_comp.get_editor_property("water_material")
+    log(f"AFTER MainOcean mat={final_mat.get_path_name() if final_mat else None}, loc={ocean.get_actor_location()}")
+
+    level_sub = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
+    if not level_sub.save_current_level():
         raise RuntimeError("Could not save L_OceanShowcase")
 
-    log("DONE! MainOcean restored to " + engine_mat.get_path_name() + " and L_OceanShowcase saved.")
+    # Reload L_OceanShowcase so UE 5.9 initializes WaterZone / WaterMesh tiles fresh.
+    level_sub.load_level(MAP)
+    log("DONE! Fresh OceanWaterZone + MainOcean rebuilt, saved, and reloaded. Press Play!")
 
 
 if __name__ == "__main__":
