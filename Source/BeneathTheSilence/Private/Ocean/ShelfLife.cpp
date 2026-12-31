@@ -21,6 +21,9 @@
 
 namespace
 {
+	TAutoConsoleVariable<float> CVarFishFill(TEXT("bts.FishFill"),.32f,
+		TEXT("Daylight bounce from reef fish albedo. 0 disables, .065 legacy, .32 default."));
+
 	struct FSpecies
 	{
 		int32 Groups, Count;
@@ -28,11 +31,11 @@ namespace
 	};
 	// cm and seconds, normalized against the imported mesh's measured length.
 	const FSpecies Species[] = {
-		{24, 48, 28, 42, 230, 380, 850, 1200, 550},
-		{18, 36, 22, 35, 180, 320, 750, 1050, 460},
-		{24, 6, 13, 22, 65, 130, 240, 220, 120},
-		{24, 4, 20, 30, 110, 200, 390, 520, 180},
-		{22, 3, 11, 18, 55, 85, 155, 250, 100},
+		{24, 48, 32, 48, 230, 380, 850, 1200, 550},
+		{18, 36, 25, 40, 180, 320, 750, 1050, 460},
+		{24, 6, 15, 25, 65, 130, 240, 220, 120},
+		{24, 4, 23, 34, 110, 200, 390, 520, 180},
+		{22, 3, 13, 21, 55, 85, 155, 250, 100},
 		{10, 1, 36, 46, 65, 150, 350, 380, 0},
 		{3, 1, 165, 235, 230, 490, 900, 2100, 0},
 		{4, 3, 80, 135, 160, 350, 700, 1200, 270}
@@ -163,6 +166,7 @@ void AShelfLife::BuildSchools()
 		UMaterialInterface* FishBase=Mesh->GetMaterial(0);
 		if (!bUseGpuFishBend && FishColorFallbacks.IsValidIndex(S) && FishColorFallbacks[S])
 			FishBase=FishColorFallbacks[S].Get();
+		UE_LOG(LogTemp,Display,TEXT("BTS583: Fish %s material %s"),*Mesh->GetName(),*GetNameSafe(FishBase));
 		if (FishBase)
 		{
 			FishMIDs[S]=Batch->CreateDynamicMaterialInstance(0,FishBase);
@@ -450,7 +454,8 @@ void AShelfLife::UpdateLight(float Daylight, float Depth, bool bSubmerged)
 	}
 	if (FishDaylight)
 		FishDaylight->SetIntensity(bSubmerged ? 8.0f*Daylight*Fade*Immersion : 0.0f);
-	const float ColorFill=bSubmerged ? .065f*Daylight*Fade*Immersion : 0.0f;
+	const float Bounce=FMath::Clamp(CVarFishFill.GetValueOnGameThread(),0.0f,1.0f);
+	const float ColorFill=bSubmerged ? Bounce*Daylight*Fade*Immersion : 0.0f;
 	for (const auto& MID:FishMIDs)
 		if (MID) MID->SetScalarParameterValue(TEXT("FishColorFill"),ColorFill);
 }
