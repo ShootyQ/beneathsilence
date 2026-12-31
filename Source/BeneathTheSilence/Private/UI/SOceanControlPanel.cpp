@@ -61,7 +61,11 @@ void SOceanControlPanel::Construct(const FArguments& InArgs)
 							.ContentPadding(FMargin(8.0f, 2.0f))
 							.OnClicked_Lambda([this]() -> FReply
 							{
-								if (AResearchShip* Ship = GetShip())
+								if (ASubmarinePawn* Sub = GetSubmarine(); Sub && Sub->IsMantaView())
+								{
+									Sub->ToggleMantaPanel();
+								}
+								else if (AResearchShip* Ship = GetShip())
 								{
 									Ship->ToggleControlPanel();
 								}
@@ -71,6 +75,8 @@ void SOceanControlPanel::Construct(const FArguments& InArgs)
 								SNew(STextBlock)
 								.Text_Lambda([this]() -> FText
 								{
+									if (const ASubmarinePawn* Sub = GetSubmarine(); Sub && Sub->IsMantaView())
+										return FText::FromString(TEXT("Hide [Tab]"));
 									const AResearchShip* Ship = GetShip();
 									return FText::FromString((Ship && Ship->IsControlPanelOpen()) ? TEXT("Hide [Tab]") : TEXT("Open [Tab]"));
 								})
@@ -469,6 +475,7 @@ EVisibility SOceanControlPanel::GetRootVisibility() const
 {
 	if (const ASubmarinePawn* Sub = GetSubmarine())
 	{
+		if (Sub->IsMantaView() && !Sub->IsMantaPanelOpen()) return EVisibility::Collapsed;
 		return Sub->IsHudVisible() ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed;
 	}
 	const AResearchShip* Ship = GetShip();
@@ -477,6 +484,8 @@ EVisibility SOceanControlPanel::GetRootVisibility() const
 
 EVisibility SOceanControlPanel::GetBodyVisibility() const
 {
+	if (const ASubmarinePawn* Sub = GetSubmarine(); Sub && Sub->IsMantaView())
+		return Sub->IsMantaPanelOpen() ? EVisibility::Visible : EVisibility::Collapsed;
 	const AResearchShip* Ship = GetShip();
 	return (Ship && Ship->IsControlPanelOpen()) ? EVisibility::Visible : EVisibility::Collapsed;
 }

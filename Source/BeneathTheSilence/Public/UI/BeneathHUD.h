@@ -4,6 +4,9 @@
 #include "GameFramework/HUD.h"
 #include "BeneathHUD.generated.h"
 
+class ASubmarinePawn;
+class UTexture2D;
+
 UCLASS()
 class BENEATHTHESILENCE_API ABeneathHUD : public AHUD
 {
@@ -11,4 +14,10 @@ class BENEATHTHESILENCE_API ABeneathHUD : public AHUD
 
 public:
 	virtual void DrawHUD() override;
+
+private:
+	void DrawManta(const ASubmarinePawn* Sub);
+	UPROPERTY(Transient)
+	TObjectPtr<UTexture2D> MantaTexture;
+	bool bMantaLoadAttempted = false;
 };

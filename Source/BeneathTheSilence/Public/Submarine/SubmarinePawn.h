@@ -60,6 +60,11 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Submarine|Sonar")
 	void TriggerSonarPing();
 
+	bool IsMantaView() const { return bMantaView; }
+	bool IsMantaPanelOpen() const { return bMantaPanelOpen; }
+	void ToggleMantaPanel() { bMantaPanelOpen = !bMantaPanelOpen; }
+	const TArray<float>& GetMantaProfile() const { return MantaProfile; }
+
 	// --- Telemetry Getters ---
 
 	UFUNCTION(BlueprintPure, Category = "Submarine|Telemetry")
@@ -354,6 +359,12 @@ private:
 	int32 SavedVolumetricFog = INDEX_NONE;
 
 	// First-person cockpit camera & head-look
+	void ApplyCockpitView();
+	void UpdateMantaProfile(float DeltaTime);
+	bool bMantaView = true;
+	bool bMantaPanelOpen = false;
+	float ProfileCountdown = 0.f;
+	TArray<float> MantaProfile;
 	bool bPanoramicView = false;
 	bool bFloodlightsOn = true;
 	bool bShowHud = true;

@@ -1,6 +1,10 @@
 #include "UI/BeneathHUD.h"
 
 #include "Engine/Canvas.h"
+#include "Engine/World.h"
+#include "Engine/Texture2D.h"
+#include "ImageUtils.h"
+#include "Misc/Paths.h"
 #include "Engine/Engine.h"
 #include "GameFramework/PlayerController.h"
 #include "Ship/ResearchShip.h"
@@ -35,6 +39,12 @@ void ABeneathHUD::DrawHUD()
 			return;
 		}
 
+		if (Sub->IsMantaView())
+		{
+			DrawManta(Sub);
+			return;
+		}
+
 		const float PanelW = 378.0f;
 		const float PanelH = 190.0f;
 
@@ -62,7 +72,7 @@ void ABeneathHUD::DrawHUD()
 		}
 		else if (Sub->GetSonarPulseAlpha() > 0.02f)
 		{
-			const FString PingLine = FString::Printf(TEXT("SONAR PING: R/V SAVVY AT %.0f m  |  FLOOR -120 m"), Sub->GetDistanceToShipMeters());
+			const FString PingLine = FString::Printf(TEXT("SONAR PING: R/V SAVVY AT %.0f m"), Sub->GetDistanceToShipMeters());
 			DrawText(PingLine, FLinearColor(0.24f, 1.0f, 0.62f, Sub->GetSonarPulseAlpha()), PanelX + 14.0f, PanelY + 144.0f, BodyFont, 1.0f, false);
 		}
 		else
@@ -132,4 +142,103 @@ void ABeneathHUD::DrawHUD()
 		BodyFont,
 		1.0f,
 		false);
+}
+
+void ABeneathHUD::DrawManta(const ASubmarinePawn* Sub)
+{
+	if (!bMantaLoadAttempted)
+	{
+		bMantaLoadAttempted = true;
+		MantaTexture = FImageUtils::ImportFileAsTexture2D(FPaths::ProjectContentDir() / TEXT("Manta/Manta.png"));
+		if (!MantaTexture)
+			UE_LOG(LogTemp, Warning, TEXT("Manta dashboard missing. Check Content/Manta/Manta.png."));
+	}
+
+	// Atlas coordinates match Tools/Manta/Manta.svg. Reserve the middle of the
+	// viewport for the live camera, with only two short pressure-ring corners.
+	const float W = Canvas->SizeX, H = Canvas->SizeY;
+	if (W <= 0.f || H <= 0.f) return;
+	const float SX = W / 1680.f;
+	const float SY = FMath::Min(SX, H / 945.f);
+	const float Base = H - 150.f * SY;
+	const FLinearColor Aqua(0.04f, 0.90f, 1.f);
+	const FLinearColor Ice(0.65f, 0.98f, 1.f);
+	const FLinearColor Amber(1.f, 0.48f, 0.09f);
+	if (MantaTexture)
+	{
+		DrawTexture(MantaTexture.Get(), 0, Base, W, 150*SY, 0, 0, 1, 150.f/240.f);
+		DrawTexture(MantaTexture.Get(), 0, 0, W, 78*SY, 0, 162.f/240.f, 1, 78.f/240.f);
+	}
+	else
+	{
+		DrawRect(FLinearColor(0.01f, 0.03f, 0.05f, 0.95f), 0, Base+30*SY, W, 120*SY);
+	}
+
+	UFont* Face = GEngine->GetMediumFont();
+	auto Label = [&](const FString& Value, float X, float Y, float Height, float Width, FLinearColor Tint)
+	{
+		float TW = 0.f, TH = 0.f;
+		GetTextSize(Value, TW, TH, Face, 1.f);
+		if (TW <= 0.f || TH <= 0.f) return;
+		const float Scale = FMath::Min(Height*SY/TH, Width*SX/TW);
+		DrawText(Value, Tint, X*SX-TW*Scale*0.5f, Base+Y*SY-TH*Scale*0.5f, Face, Scale);
+	};
+	auto Stroke = [&](float X, float Y, float U, float V, FLinearColor Tint)
+	{
+		DrawLine(X*SX, Base+Y*SY, U*SX, Base+V*SY, Tint, FMath::Max(1.f, 1.5f*SY));
+	};
+
+	Label(FString::Printf(TEXT("%.1f kt"), Sub->GetSpeedKnots()), 524, 70, 19, 89, Ice);
+	Label(Sub->AreFloodlightsOn() ? TEXT("LIGHTS ON") : TEXT("LIGHTS OFF"), 524, 92, 14, 88, Aqua);
+	Label(FString::Printf(TEXT("%.1f m"), Sub->GetDepthMeters()), 758, 53, 26, 152, Ice);
+	Stroke(840, 40, 840, 65, FLinearColor(0.05f,0.43f,0.48f));
+	Label(FString::Printf(TEXT("%.2f bar"), Sub->GetPressureAtm()*1.01325f), 922, 53, 24, 152, Ice);
+
+	// Plot clearance downward, scaling around the local relief.
+	const TArray<float>& Profile = Sub->GetMantaProfile();
+	float Low = TNumericLimits<float>::Max(), High = -1.f;
+	for (float Sample : Profile)
+	{
+		if (Sample < 0.f) continue;
+		Low = FMath::Min(Low, Sample);
+		High = FMath::Max(High, Sample);
+	}
+	if (High >= 0.f)
+	{
+		const float Gain = 24.f / FMath::Max(4.f, High-Low);
+		const float Mid = (High+Low)*0.5f;
+		for (int32 I = 1; I < Profile.Num(); ++I)
+		{
+			if (Profile[I-1] < 0.f || Profile[I] < 0.f) continue;
+			const float DX = 300.f / (Profile.Num()-1);
+			Stroke(690+(I-1)*DX, 88+(Profile[I-1]-Mid)*Gain, 690+I*DX, 88+(Profile[I]-Mid)*Gain, Aqua);
+		}
+	}
+	else Label(TEXT("NO BOTTOM RETURN"), 840, 88, 15, 275, Aqua);
+
+	const float Phase = GetWorld()->GetTimeSeconds()*1.65f;
+	Stroke(1185, 76, 1185+40*FMath::Sin(Phase), 76-34*FMath::Cos(Phase), Aqua);
+	const float Pulse = Sub->GetSonarPulseAlpha();
+	if (Pulse > 0.f)
+	{
+		const float Radius = 40.f*(1.f-Pulse);
+		for (int32 I = 0; I < 32; ++I)
+		{
+			const float A = I*PI/16.f, B = (I+1)*PI/16.f;
+			Stroke(1185+Radius*FMath::Cos(A), 76+0.86f*Radius*FMath::Sin(A),
+				1185+Radius*FMath::Cos(B), 76+0.86f*Radius*FMath::Sin(B), FLinearColor(0.2f,1.f,1.f,Pulse));
+		}
+	}
+	// Heading-up locator. Beyond 200 m the Savvy stays on the outer ring.
+	if (const AResearchShip* Ship = Sub->GetMotherShip())
+	{
+		const FVector Local = FRotator(0.f, Sub->GetHeadingDegrees(), 0.f).UnrotateVector(
+			Ship->GetActorLocation() - Sub->GetActorLocation());
+		const float K = 38.f / FMath::Max(20000.f, float(Local.Size2D()));
+		DrawRect(Amber, (1182+float(Local.Y)*K)*SX, Base+(73-0.86f*float(Local.X)*K)*SY, 6*SX, 6*SY);
+		Label(FString::Printf(TEXT("R/V %.0f m"), Sub->GetDistanceToShipMeters()), 1304, 90, 16, 126, Amber);
+	}
+	Label(FString::Printf(TEXT("HDG %03d"), FMath::RoundToInt(Sub->GetHeadingDegrees())%360), 1304, 69, 18, 110, Ice);
+	if (Sub->IsLaunching() || !Sub->IsAssistedPiloting())
+		Label(Sub->IsLaunching() ? TEXT("LAUNCH") : TEXT("MANUAL"), 840, 132, 15, 110, Amber);
 }

@@ -21,6 +21,8 @@ public class BeneathTheSilence : ModuleRules
 			"PhysicsCore"
 		});
 
+		RuntimeDependencies.Add("$(ProjectDir)/Content/Manta/Manta.png", StagedFileType.NonUFS);
+
 		PrivateDependencyModuleNames.AddRange(new string[]
 		{
 		});

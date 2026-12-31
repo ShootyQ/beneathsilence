@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="3360" height="480" viewBox="0 0 1680 240">
+<defs>
+<linearGradient id="metal" x2="0" y2="1"><stop stop-color="#c1d2e3"/><stop offset=".07" stop-color="#5f7995"/><stop offset=".23" stop-color="#253243"/><stop offset=".46" stop-color="#161c27"/><stop offset=".8" stop-color="#090d16"/><stop offset="1" stop-color="#39404e"/></linearGradient>
+<linearGradient id="shine"><stop stop-color="#26313e"/><stop offset=".14" stop-color="#94acbf"/><stop offset=".31" stop-color="#3a475b"/><stop offset=".5" stop-color="#869db6"/><stop offset=".72" stop-color="#45586b"/><stop offset=".87" stop-color="#a8bcc9"/><stop offset="1" stop-color="#222d3d"/></linearGradient>
+<linearGradient id="bronze"><stop stop-color="#3b160d"/><stop offset=".21" stop-color="#b45828"/><stop offset=".38" stop-color="#ffd1ae"/><stop offset=".52" stop-color="#cf7956"/><stop offset=".75" stop-color="#ffbc8e"/><stop offset="1" stop-color="#672a1a"/></linearGradient>
+<linearGradient id="edge" x2="0" y2="1"><stop stop-color="#96acbf"/><stop offset=".18" stop-color="#475568"/><stop offset=".6" stop-color="#1f2732"/><stop offset="1" stop-color="#0b0d13"/></linearGradient>
+<radialGradient id="glass"><stop stop-color="#082830"/><stop offset=".64" stop-color="#03121a"/><stop offset="1" stop-color="#010609"/></radialGradient>
+<radialGradient id="bolt" cx=".35" cy=".28"><stop stop-color="white"/><stop offset=".4" stop-color="#728090"/><stop offset=".75" stop-color="#273243"/><stop offset="1" stop-color="#c8cdd2"/></radialGradient>
+<pattern id="knurl" width="3" height="3" patternUnits="userSpaceOnUse"><path d="M0 0L3 3" stroke="#50637c" opacity=".2"/></pattern>
+<filter id="glow" x="-20%" width="140%" y="-100%" height="300%"><feGaussianBlur stdDeviation="3"/></filter>
+<path id="brow" d="M-6 102 C305 -23 1375 -23 1686 102"/>
+<path id="tube" d="M-5 144 Q63 109 178 92"/>
+<g id="wing">
+<path d="M-4 150V141Q60 106 190 89C254 77 220 128 334 128L512 124L550 111L589 154Z" fill="url(#metal)" stroke="#617584"/>
+<path d="M-6 154V147Q62 112 187 96C218 91 226 99 239 113Q254 132 292 134L511 132L523 154" fill="#060a10"/>
+<use xlink:href="#tube" stroke="#01e8ff" stroke-width="7" filter="url(#glow)" fill="none"/>
+<use xlink:href="#tube" stroke="#5bfeff" stroke-width="2" fill="none"/>
+<path d="M164 94 C252 67 218 124 310 128 C217 146 256 87 164 94Z" fill="url(#bronze)" stroke="#f6bd96" stroke-width=".6"/>
+<path d="M40 154Q180 99 209 111L241 140L493 137L471 154" fill="#101721"/>
+<path d="M100 150L185 126L202 131L154 149" fill="url(#knurl)"/>
+<path d="M515 160 Q525 113 552 109 L630 97 Q664 96 661 151" fill="#010407" stroke="#000" stroke-width="5"/>
+<path d="M520 157Q530 114 552 109L628 97Q654 94 655 121L650 155" fill="url(#edge)" stroke="#85929f"/>
+<path d="M535 154L541 129Q545 117 566 114L633 104Q649 105 644 124L636 155" fill="#080c14"/>
+<path d="M535 154L541 129Q545 117 566 114L633 104Q649 105 644 124L636 155" fill="url(#knurl)"/>
+<path d="M549 116Q552 111 565 110L629 100Q645 98 641 108L567 121Q548 124 549 116" fill="url(#bronze)"/>
+<path d="M563 112L629 102" stroke="#fff2df" stroke-width="1.7"/>
+<path d="M586 45V98" stroke="#147582"/>
+</g>
+<g id="corner">
+<path d="M0 0H94Q39 19 0 73Z" fill="#0b0e15"/>
+<path d="M0 0H86Q35 15 0 65Z" fill="url(#metal)"/>
+<path d="M0 69Q37 18 91 0" fill="none" stroke="url(#bronze)" stroke-width="2.3"/>
+<circle cx="16" cy="16" r="11" fill="#08090c"/><circle cx="16" cy="16" r="8.5" fill="url(#bolt)" stroke="#d7dadc"/><path d="M11 16l3 -4h5l2 5 -4 4 -5 -2Z" fill="#161d27"/>
+</g>
+</defs>
+<path d="M-6 102 C305 -23 1375 -23 1686 102V150H-6Z" fill="url(#metal)"/>
+<use xlink:href="#brow" stroke="url(#shine)" stroke-width="8" transform="translate(0 4)" fill="none"/>
+<use xlink:href="#brow" stroke="#b0c6da" stroke-width="1" fill="none"/>
+<path d="M-6 124C305 -1 1375 -1 1686 124V150H-6Z" fill="url(#glass)"/>
+<use xlink:href="#brow" transform="translate(0 18)" stroke="#02050a" stroke-width="5" fill="none"/>
+<use xlink:href="#brow" transform="translate(0 16)" stroke="#6b8198" stroke-width="1.5" fill="none"/>
+<path d="M0 150Q840 78 1680 150" fill="url(#edge)" stroke="url(#shine)" stroke-width="3"/>
+<path d="M0 155Q840 96 1680 155" fill="#090b11" stroke="#020306" stroke-width="4"/>
+<path d="M712 155L737 142Q746 136 758 136H922Q934 136 943 142L968 155" stroke="url(#bronze)" stroke-width="5" fill="#0d1119"/>
+<use xlink:href="#wing"/><use xlink:href="#wing" transform="translate(1680) scale(-1 1)"/>
+<g stroke="#1ceaf5" fill="#042c35" stroke-width="1.3" transform="translate(320 86) rotate(-4)">
+<path d="M18 -3L70 -13H109C159 -13 159 14 109 14L71 13L18 3Z"/>
+<path d="M23 -3L14 -13H8L12 0L8 12H14L23 3M73 -13L80 -21H96L99 -13M113 -12Q101 0 113 13M116 -11Q108 1 116 12M66 -9V10M76 14L65 19H99L105 14M0 0H10M4 -9V9M30 1H76" fill="none"/>
+<path d="M119 -8Q151 -3 135 8H119Z" fill="#0994a4"/>
+</g>
+<g transform="translate(1185 76) scale(1 .86)" fill="none" stroke="#167485" stroke-width=".85">
+<circle r="41"/><circle r="28"/><circle r="14"/><path d="M-41 0H41M0 -41V41M-29 -29L29 29M29 -29L-29 29"/></g>
+<g transform="translate(0 162)"><use xlink:href="#corner"/><use xlink:href="#corner" transform="translate(1680) scale(-1 1)"/></g>
+</svg>

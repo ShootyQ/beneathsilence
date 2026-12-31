@@ -199,6 +199,7 @@ void ASubmarinePawn::BeginPlay()
 	}
 
 	LoadCockpitAssets();
+	ApplyCockpitView();
 	UMaterialInterface* Optics=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Assets/Seabed/M_ShelfOptics586.M_ShelfOptics586"),nullptr,LOAD_NoWarn);
 	if (!Optics)
 	{
@@ -572,15 +573,35 @@ void ASubmarinePawn::OnRecenterHeadInput()
 
 void ASubmarinePawn::OnTogglePanelInput()
 {
+	if (bMantaView)
+	{
+		ToggleMantaPanel();
+		return;
+	}
 	if (AResearchShip* Ship = MotherShip.Get())
 	{
 		Ship->ToggleControlPanel();
 	}
 }
 
+void ASubmarinePawn::ApplyCockpitView()
+{
+	CockpitPivot->SetVisibility(!bMantaView, true);
+	HelmPivot->SetVisibility(!bMantaView, true);
+	CabinOverheadLight->SetVisibility(!bMantaView);
+	ConsoleGlowLight->SetVisibility(!bMantaView);
+	bMantaPanelOpen = false;
+	ProfileCountdown = 0.f;
+}
+
 void ASubmarinePawn::ToggleCockpitViewMode()
 {
-	bPanoramicView = !bPanoramicView;
+	// Manta -> Cockpit 07 -> Cockpit 07 forward seat -> Manta.
+	const bool bWasManta = bMantaView;
+	bMantaView = bPanoramicView;
+	bPanoramicView = !bWasManta && !bMantaView;
+	bShowHud = true;
+	ApplyCockpitView();
 	PlayOneShot(SwitchClickSound, 0.55f, bPanoramicView ? 1.12f : 0.92f);
 }
 
@@ -640,6 +661,7 @@ void ASubmarinePawn::Tick(float DeltaTime)
 	UpdateCameraAndYoke(ClampedDt);
 	UpdateSubmarineWaterMask(true);
 	UpdateUnderwaterOpticsAndAudio(ClampedDt);
+	if (bMantaView && bShowHud) UpdateMantaProfile(DeltaTime);
 
 	ForwardInputFrame = 0.0f;
 	YawInputFrame = 0.0f;
@@ -1027,6 +1049,23 @@ void ASubmarinePawn::UpdateSediment(float DeltaTime, float Drive, const FVector&
 	}
 }
 
+void ASubmarinePawn::UpdateMantaProfile(float DeltaTime)
+{
+	ProfileCountdown -= DeltaTime;
+	if (ProfileCountdown > 0.f) return;
+	ProfileCountdown = 0.33f;
+	const FVector Origin = GetActorLocation();
+	const FVector Step = FRotator(0.f, HeadingDeg, 0.f).Vector() * 200.f;
+	// 2 m spacing, from directly below to 48 m ahead. Missing tiles leave gaps.
+	MantaProfile.SetNumUninitialized(25);
+	for (int32 I = 0; I < MantaProfile.Num(); ++I)
+	{
+		float Z = 0.f;
+		MantaProfile[I] = BeneathSeabed::Sample(SeabedComponents, Origin + Step * I, Z)
+			? FMath::Max(0.f, (float(Origin.Z) - Z) * 0.01f) : -1.f;
+	}
+}
+
 void ASubmarinePawn::UpdateCameraAndYoke(float DeltaTime)
 {
 	HeadYawDeg = FMath::FInterpTo(HeadYawDeg, bAssistedPiloting ? 0.0f : TargetHeadYawDeg, DeltaTime, 11.0f);
@@ -1034,9 +1073,9 @@ void ASubmarinePawn::UpdateCameraAndYoke(float DeltaTime)
 
 	if (PilotCamera)
 	{
-		FVector TargetEye = bPanoramicView ? PanoramicEyeCm : FullCockpitEyeCm;
+		FVector TargetEye = (bMantaView || bPanoramicView) ? PanoramicEyeCm : FullCockpitEyeCm;
 		TargetEye.X += SeatForeAftTrimCm;
-		const float TargetFov = bPanoramicView ? PanoramicFov : FullCockpitFov;
+		const float TargetFov = (bMantaView || bPanoramicView) ? PanoramicFov : FullCockpitFov;
 		PilotCamera->SetRelativeLocation(FMath::VInterpTo(PilotCamera->GetRelativeLocation(), TargetEye, DeltaTime, 7.5f));
 		PilotCamera->SetFieldOfView(FMath::FInterpTo(PilotCamera->FieldOfView, TargetFov, DeltaTime, 7.5f));
 		PilotCamera->SetRelativeRotation(FRotator(HeadPitchDeg, HeadYawDeg, 0.0f));
