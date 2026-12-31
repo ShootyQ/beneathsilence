@@ -159,6 +159,8 @@ void ASeagrassMeadows::BeginPlay()
 	TMap<FIntPoint, TArray<FTuftPoint>> Occupied;
 	TArray<TArray<FTransform>> Transforms;
 	Transforms.SetNum(SpeciesCount);
+	TArray<TArray<float>> RootZs;
+	RootZs.SetNum(SpeciesCount);
 	int32 Total = 0;
 	int32 PatchCount = 0;
 
@@ -258,6 +260,7 @@ void ASeagrassMeadows::BeginPlay()
 		const FVector Origin = P - Rotation.RotateVector(LocalBase) - GrowthAxis * 8.0;
 
 		Transforms[Species].Add(FTransform(Rotation, Origin, FVector(ScaleXY, ScaleXY, ScaleZ)));
+		RootZs[Species].Add(SandZ);
 		Occupied.FindOrAdd(Key).Add({ P2, Radius });
 		++Total;
 		return true;
@@ -429,7 +432,12 @@ void ASeagrassMeadows::BeginPlay()
 			}
 		}
 
+		Batch->NumCustomDataFloats = 1;
 		Batch->AddInstances(Transforms[S], false, true, false);
+		for (int32 I = 0; I < RootZs[S].Num(); ++I)
+		{
+			Batch->SetCustomDataValue(I, 0, RootZs[S][I], I == RootZs[S].Num() - 1);
+		}
 		Batches[S] = Batch;
 	}
 

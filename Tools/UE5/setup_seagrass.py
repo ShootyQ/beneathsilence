@@ -20,20 +20,21 @@ TAG = "BeneathSeagrass"
 EDIT = unreal.MaterialEditingLibrary
 ASSETS = unreal.EditorAssetLibrary
 
-# (asset_name, glb_filename, tip_sway_cm, angular_rate)
+# (asset_name, glb_filename, tip_sway_cm, angular_rate, nominal_height_cm)
 SPECIES = (
-    ("green_seagrass", "greenseagrass.glb", 16.0, 1.35),
-    ("red_seagrass", "redseagrass.glb", 13.0, 1.25),
-    ("teal_seagrass", "tealseagrass.glb", 11.0, 1.45),
+    ("green_seagrass", "greenseagrass.glb", 16.0, 1.35, 112.0),
+    ("red_seagrass", "redseagrass.glb", 13.0, 1.25, 94.0),
+    ("teal_seagrass", "tealseagrass.glb", 11.0, 1.45, 88.0),
 )
 
 # Root-anchored underwater current sway:
+# - RootZ comes from PerInstanceCustomData[0] (exact sand Z set by ASeagrassMeadows)
 # - bend^2 keeps roots locked in the sand while tips sweep gracefully
 # - WorldPos phase creates a traveling ocean swell across the whole meadow
 # - PerInstanceRandom breaks up uniformity between neighboring tufts
 # - Slight -Z dip preserves blade length when leaning
 SWAY_HLSL = """
-float h = saturate((LocalPos.z - BaseZ) / max(Height, 0.001));
+float h = saturate((WorldPos.z - RootZ) / max(Height, 10.0));
 float bend = smoothstep(0.06, 1.0, h);
 bend *= bend;
 float phase = Seed * 6.2831853;
@@ -143,7 +144,7 @@ def connect(src, dst, dst_pin="", src_pin=""):
         raise RuntimeError("Connection failed: %s.%s -> %s.%s" % (src, src_pin, dst, dst_pin))
 
 
-def build_sway_material(name, mesh, base_img, norm_img, amplitude, rate):
+def build_sway_material(name, mesh, base_img, norm_img, amplitude, rate, nominal_height):
     folder = MAT_ROOT + "/" + name
     base_tex = import_asset(base_img, folder, unreal.Texture2D)
     base_tex.set_editor_property("srgb", True)
@@ -179,6 +180,13 @@ def build_sway_material(name, mesh, base_img, norm_img, amplitude, rate):
         mat.set_editor_property("used_with_instanced_static_meshes", True)
     except Exception:
         EDIT.set_material_usage(mat, unreal.MaterialUsage.MATUSAGE_INSTANCED_STATIC_MESHES)
+    try:
+        mat.set_editor_property("used_with_nanite", True)
+    except Exception:
+        try:
+            EDIT.set_material_usage(mat, unreal.MaterialUsage.MATUSAGE_NANITE)
+        except Exception:
+            pass
 
     EDIT.delete_all_material_expressions(mat)
 
@@ -210,10 +218,7 @@ def build_sway_material(name, mesh, base_img, norm_img, amplitude, rate):
     if not EDIT.connect_material_property(fade, "", unreal.MaterialProperty.MP_OPACITY_MASK):
         raise RuntimeError("OpacityMask fade wire failed for " + mat_name)
 
-    # GPU World Position Offset sway.
-    box = mesh.get_bounding_box()
-    height = max(float(box.max.z - box.min.z), 1.0)
-
+    # GPU World Position Offset sway using 100% UE 5.9 verified material expressions.
     gain = node(mat, unreal.MaterialExpressionScalarParameter, -1200, 1240)
     gain.set_editor_property("parameter_name", "SwayGain")
     gain.set_editor_property("default_value", 1.0)
@@ -227,16 +232,18 @@ def build_sway_material(name, mesh, base_img, norm_img, amplitude, rate):
     except Exception:
         pass
 
+    # PerInstanceCustomData[0] is populated with each tuft's exact sand RootZ in ASeagrassMeadows.
+    root_z = node(mat, unreal.MaterialExpressionPerInstanceCustomData, -1200, 760)
+
     pairs = [
-        ("LocalPos", node(mat, unreal.MaterialExpressionPreSkinnedLocalPosition, -1200, 760)),
+        ("RootZ", root_z),
         ("WorldPos", world_pos),
         ("Seed", node(mat, unreal.MaterialExpressionPerInstanceRandom, -1200, 1080)),
         ("Seconds", node(mat, unreal.MaterialExpressionTime, -1200, 1400)),
         ("Gain", gain),
     ]
     for key, val in (
-        ("BaseZ", float(box.min.z)),
-        ("Height", height),
+        ("Height", float(nominal_height)),
         ("Amplitude", float(amplitude)),
         ("Rate", float(rate)),
     ):
@@ -267,8 +274,8 @@ def build_sway_material(name, mesh, base_img, norm_img, amplitude, rate):
     if not ASSETS.save_loaded_asset(mat):
         raise RuntimeError("Save failed: " + mat_path)
 
-    log("Built %s (PS=%d, bounds Z=[%.1f, %.1f], sway=%.1fcm)" % (
-        mat_name, stats.num_pixel_shader_instructions, box.min.z, box.max.z, amplitude))
+    log("Built %s (PS=%d, height=%.0fcm, sway=%.1fcm)" % (
+        mat_name, stats.num_pixel_shader_instructions, nominal_height, amplitude))
     return mat
 
 
@@ -300,7 +307,7 @@ def install():
     materials = []
     lods_ok = True
 
-    for name, filename, amplitude, rate in SPECIES:
+    for name, filename, amplitude, rate, nominal_height in SPECIES:
         glb = raw_dir / filename
         if not glb.is_file():
             raise RuntimeError("Missing seagrass GLB: " + str(glb))
@@ -310,7 +317,7 @@ def install():
         mesh = import_asset(glb, DEST + "/" + name, unreal.StaticMesh)
         if not generate_lods(mesh):
             lods_ok = False
-        mat = build_sway_material(name, mesh, base_img, norm_img, amplitude, rate)
+        mat = build_sway_material(name, mesh, base_img, norm_img, amplitude, rate, nominal_height)
         bind_material(mesh, mat)
         meshes.append(mesh)
         materials.append(mat)
