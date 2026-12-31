@@ -164,6 +164,40 @@ void SOceanControlPanel::Construct(const FArguments& InArgs)
 									[
 										MakeSectionHeader(TEXT("SUBMARINE COCKPIT"))
 									]
+									+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f, 0.0f, 6.0f)
+									[
+										SNew(SButton)
+										.HAlign(HAlign_Center)
+										.ContentPadding(FMargin(8.0f, 5.0f))
+										.ButtonColorAndOpacity_Lambda([this]() -> FSlateColor
+										{
+											const ASubmarinePawn* Sub = GetSubmarine();
+											const bool bOn = Sub && Sub->IsEngineRunning();
+											return bOn
+												? FSlateColor(FLinearColor(0.10f, 0.50f, 0.42f, 0.96f))
+												: FSlateColor(FLinearColor(0.42f, 0.18f, 0.14f, 0.96f));
+										})
+										.OnClicked_Lambda([this]() -> FReply
+										{
+											if (ASubmarinePawn* Sub = GetSubmarine())
+											{
+												Sub->ToggleEngine();
+											}
+											return FReply::Handled();
+										})
+										[
+											SNew(STextBlock)
+											.Text_Lambda([this]() -> FText
+											{
+												const ASubmarinePawn* Sub = GetSubmarine();
+												return (Sub && Sub->IsEngineRunning())
+													? FText::FromString(TEXT("DIESEL MOTOR: RUNNING  —  KILL  [M]"))
+													: FText::FromString(TEXT("DIESEL MOTOR: KILLED  —  START  [M]"));
+											})
+											.Font(FCoreStyle::GetDefaultFontStyle("Bold", 9))
+											.ColorAndOpacity(FLinearColor(0.96f, 0.99f, 1.0f, 1.0f))
+										]
+									]
 									+ SVerticalBox::Slot().AutoHeight()
 									[
 										MakeSliderRow(

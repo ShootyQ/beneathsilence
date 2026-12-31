@@ -174,6 +174,11 @@ ASubmarinePawn::ASubmarinePawn()
 	CabinAmbienceAudio->bAutoActivate = false;
 	CabinAmbienceAudio->bAllowSpatialization = false;
 
+	EngineAudio = CreateDefaultSubobject<UAudioComponent>(TEXT("EngineAudio"));
+	EngineAudio->SetupAttachment(SubRoot);
+	EngineAudio->bAutoActivate = false;
+	EngineAudio->bAllowSpatialization = false;
+
 	UnderwaterAmbienceAudio = CreateDefaultSubobject<UAudioComponent>(TEXT("UnderwaterAmbienceAudio"));
 	UnderwaterAmbienceAudio->SetupAttachment(SubRoot);
 	UnderwaterAmbienceAudio->bAutoActivate = false;
@@ -305,14 +310,31 @@ void ASubmarinePawn::LoadCockpitAssets()
 	SonarPingSound = LoadObject<USoundBase>(nullptr, TEXT("/Game/Assets/Audio/Cockpit/sonar_ping.sonar_ping"));
 	SwitchClickSound = LoadObject<USoundBase>(nullptr, TEXT("/Game/Assets/Audio/Cockpit/switch_click.switch_click"));
 
-	if (USoundBase* CabinLoop = LoadObject<USoundBase>(nullptr, TEXT("/Game/Assets/Audio/Cockpit/sub_ambience.sub_ambience")))
+	USoundBase* CabinLoop = LoadObject<USoundBase>(nullptr, TEXT("/Game/Assets/Audio/Cockpit/sub_interior_ambience_loop.sub_interior_ambience_loop"), nullptr, LOAD_NoWarn);
+	if (!CabinLoop)
+	{
+		CabinLoop = LoadObject<USoundBase>(nullptr, TEXT("/Game/Assets/Audio/Cockpit/sub_ambience.sub_ambience"), nullptr, LOAD_NoWarn);
+	}
+	if (CabinLoop)
 	{
 		CabinAmbienceAudio->SetSound(CabinLoop);
-		CabinAmbienceAudio->SetVolumeMultiplier(0.38f);
+		CabinAmbienceAudio->SetVolumeMultiplier(0.45f);
 		CabinAmbienceAudio->Play();
 	}
 
-	if (USoundBase* UnderwaterLoop = LoadObject<USoundBase>(nullptr, TEXT("/Game/Assets/Audio/Abyss/underwater_ambience_loop.underwater_ambience_loop")))
+	EngineLoopSound = LoadObject<USoundBase>(nullptr, TEXT("/Game/Assets/Audio/Cockpit/sub_diesel_engine_loop.sub_diesel_engine_loop"), nullptr, LOAD_NoWarn);
+	if (EngineLoopSound && EngineAudio)
+	{
+		EngineAudio->SetSound(EngineLoopSound);
+		EngineAudio->SetVolumeMultiplier(0.42f);
+		EngineAudio->SetPitchMultiplier(0.90f);
+		if (bEngineRunning)
+		{
+			EngineAudio->Play();
+		}
+	}
+
+	if (USoundBase* UnderwaterLoop = LoadObject<USoundBase>(nullptr, TEXT("/Game/Assets/Audio/Abyss/underwater_ambience_loop.underwater_ambience_loop"), nullptr, LOAD_NoWarn))
 	{
 		UnderwaterAmbienceAudio->SetSound(UnderwaterLoop);
 		UnderwaterAmbienceAudio->SetVolumeMultiplier(0.02f);
@@ -339,6 +361,8 @@ void ASubmarinePawn::BeginSternLaunch(AResearchShip* InMotherShip, const FVector
 	PendingMouseYawDeg = 0.0f;
 	bWasMouseDriving = false;
 	bAllStopLatched = false;
+	bEngineRunning = true;
+	EngineSpin = 1.0f;
 	CurrentDepthM = 0.0f;
 	LastWaterSurfaceZCm = WaterTargetCm.Z - 118.0f;
 	TargetHeadYawDeg = 0.0f;
@@ -353,6 +377,12 @@ void ASubmarinePawn::BeginSternLaunch(AResearchShip* InMotherShip, const FVector
 	if (CabinAmbienceAudio && CabinAmbienceAudio->Sound && !CabinAmbienceAudio->IsPlaying())
 	{
 		CabinAmbienceAudio->Play();
+	}
+	if (EngineAudio && EngineLoopSound && bEngineRunning && !EngineAudio->IsPlaying())
+	{
+		EngineAudio->SetVolumeMultiplier(0.42f);
+		EngineAudio->SetPitchMultiplier(0.90f);
+		EngineAudio->Play();
 	}
 	if (UnderwaterAmbienceAudio && UnderwaterAmbienceAudio->Sound && !UnderwaterAmbienceAudio->IsPlaying())
 	{
@@ -383,6 +413,10 @@ void ASubmarinePawn::RequestRecoverToShip()
 	if (CabinAmbienceAudio)
 	{
 		CabinAmbienceAudio->Stop();
+	}
+	if (EngineAudio)
+	{
+		EngineAudio->Stop();
 	}
 	if (UnderwaterAmbienceAudio)
 	{
@@ -426,6 +460,7 @@ void ASubmarinePawn::BuildRuntimeInputMappings()
 	IA_TogglePanel = CreateAction(TEXT("IA_SubTogglePanel"), EInputActionValueType::Boolean);
 	IA_AllStop = CreateAction(TEXT("IA_SubAllStop"), EInputActionValueType::Boolean);
 	IA_TogglePilotMode = CreateAction(TEXT("IA_SubPilotMode"), EInputActionValueType::Boolean);
+	IA_ToggleEngine = CreateAction(TEXT("IA_SubToggleEngine"), EInputActionValueType::Boolean);
 
 	auto AddNegatedKey = [this](UInputAction* Action, FKey Key)
 	{
@@ -447,6 +482,7 @@ void ASubmarinePawn::BuildRuntimeInputMappings()
 	SubMappingContext->MapKey(IA_Vertical, EKeys::E);
 	SubMappingContext->MapKey(IA_AllStop, EKeys::SpaceBar);
 	SubMappingContext->MapKey(IA_TogglePilotMode, EKeys::F8);
+	SubMappingContext->MapKey(IA_ToggleEngine, EKeys::M);
 	AddNegatedKey(IA_Vertical, EKeys::Q);
 	AddNegatedKey(IA_Vertical, EKeys::LeftControl);
 
@@ -502,6 +538,7 @@ void ASubmarinePawn::SetupPlayerInputComponent(UInputComponent* PlayerInputCompo
 		EnhancedInput->BindAction(IA_TogglePanel, ETriggerEvent::Started, this, &ASubmarinePawn::OnTogglePanelInput);
 		EnhancedInput->BindAction(IA_AllStop, ETriggerEvent::Started, this, &ASubmarinePawn::OnAllStopInput);
 		EnhancedInput->BindAction(IA_TogglePilotMode, ETriggerEvent::Started, this, &ASubmarinePawn::TogglePilotMode);
+		EnhancedInput->BindAction(IA_ToggleEngine, ETriggerEvent::Started, this, &ASubmarinePawn::ToggleEngine);
 	}
 }
 
@@ -617,6 +654,20 @@ void ASubmarinePawn::ToggleFloodlights()
 		StarboardFloodlight->SetVisibility(bFloodlightsOn);
 	}
 	PlayOneShot(SwitchClickSound, 0.65f, bFloodlightsOn ? 1.05f : 0.85f);
+}
+
+void ASubmarinePawn::ToggleEngine()
+{
+	bEngineRunning = !bEngineRunning;
+	PlayOneShot(SwitchClickSound, 0.72f, bEngineRunning ? 1.15f : 0.78f);
+
+	if (bEngineRunning && EngineAudio && EngineLoopSound && !EngineAudio->IsPlaying())
+	{
+		EngineAudio->SetSound(EngineLoopSound);
+		EngineAudio->SetVolumeMultiplier(0.02f);
+		EngineAudio->SetPitchMultiplier(0.58f);
+		EngineAudio->Play();
+	}
 }
 
 void ASubmarinePawn::TriggerSonarPing()
@@ -762,14 +813,17 @@ void ASubmarinePawn::UpdateSubmarinePhysics(float DeltaTime)
 	{
 		bAllStopLatched = false;
 	}
-	const bool bDriving = bMouseHeld && !bAllStopLatched;
+	const bool bDriving = bEngineRunning && bMouseHeld && !bAllStopLatched;
 	if (bWasMouseDriving && !bDriving)
 	{
 		TargetDrivePitchDeg = CurrentPitchDeg;
-		VelocityMS = FVector::ZeroVector;
+		if (bEngineRunning)
+		{
+			VelocityMS = FVector::ZeroVector;
+		}
 	}
 	bWasMouseDriving = bDriving;
-	const float TurnInput = bAllStopLatched ? 0.0f : YawInputFrame;
+	const float TurnInput = (!bEngineRunning || bAllStopLatched) ? 0.0f : YawInputFrame;
 	const float MouseTurn = bDriving ? PendingMouseYawDeg : 0.0f;
 	PendingMouseYawDeg = 0.0f;
 	HeadingDeg = FRotator::NormalizeAxis(HeadingDeg + TurnInput * MaxYawRateDegS * DeltaTime + MouseTurn);
@@ -795,16 +849,16 @@ void ASubmarinePawn::UpdateSubmarinePhysics(float DeltaTime)
 	const float FreeboardTargetZCm = FMath::Lerp(WaterSurfaceZCm, LocalCrestZCm, 0.65f) + 118.0f;
 
 	// Keyboard remains usable independently; Q/E override vertical thrust.
-	const float Thrust = bAllStopLatched ? 0.0f : (FMath::Abs(ForwardInputFrame) > 0.01f ? ForwardInputFrame : (bDriving ? 1.0f : 0.0f));
-	const float Vertical = bAllStopLatched ? 0.0f : VerticalInputFrame;
+	const float Thrust = (!bEngineRunning || bAllStopLatched) ? 0.0f : (FMath::Abs(ForwardInputFrame) > 0.01f ? ForwardInputFrame : (bDriving ? 1.0f : 0.0f));
+	const float Vertical = (!bEngineRunning || bAllStopLatched) ? 0.0f : VerticalInputFrame;
 	const float SpeedCap = MaxForwardSpeedMS * (bBoostHeld ? BoostMultiplier : 1.0f);
 	const float SteeringPitch = bAssistedPiloting ? FMath::FInterpTo(CurrentPitchDeg, TargetDrivePitchDeg, DeltaTime, 13.0f) : 0.0f;
 	const FVector Direction = FRotator(SteeringPitch, HeadingDeg, 0.0f).Vector();
 	const FVector ThrustVel = Direction * (Thrust * SpeedCap);
 	const float TargetVerticalVel = FMath::Abs(Vertical) > 0.01f ? Vertical * MaxVerticalSpeedMS :
 		FMath::Clamp(static_cast<float>(ThrustVel.Z), -MaxVerticalSpeedMS, MaxVerticalSpeedMS);
-	const float Response = bAssistedPiloting ? 6.0f : 2.2f;
-	if (bAssistedPiloting && !bDriving && !bAnyMotionKey)
+	const float Response = !bEngineRunning ? 1.6f : (bAssistedPiloting ? 6.0f : 2.2f);
+	if (bEngineRunning && bAssistedPiloting && !bDriving && !bAnyMotionKey)
 	{
 		VelocityMS = FVector::ZeroVector;
 	}
@@ -1243,6 +1297,45 @@ void ASubmarinePawn::UpdateUnderwaterOpticsAndAudio(float DeltaTime)
 		// term rather than letting the floor become a giant light emitter.
 		const float SafeAmbient = FMath::Clamp(ShelfDaylightStrength * 0.105f, 0.0f, 0.58f);
 		ShelfMaterial->SetScalarParameterValue(TEXT("ShelfDaylight"), SafeAmbient * Daylight * CameraDepthFade * Immersion);
+	}
+
+	// Diesel engine loop (idle + throttle load) with smooth spool-down when motor is killed
+	const float TargetSpin = bEngineRunning ? 1.0f : 0.0f;
+	EngineSpin = FMath::FInterpTo(EngineSpin, TargetSpin, DeltaTime, bEngineRunning ? 2.2f : 1.45f);
+	if (EngineAudio)
+	{
+		if (EngineAudio->IsPlaying())
+		{
+			const float SpeedRatio = FMath::Clamp(CurrentSpeedMS / FMath::Max(MaxForwardSpeedMS, 1.0f), 0.0f, 1.35f);
+			const float InputLoad = bEngineRunning
+				? FMath::Max3(FMath::Abs(ForwardInputFrame), FMath::Abs(VerticalInputFrame) * 0.65f, IsMouseDriveHeld() ? 0.65f : 0.0f)
+				: 0.0f;
+			const float ThrottleLoad = FMath::Clamp(FMath::Max(SpeedRatio, InputLoad * (bBoostHeld ? 1.25f : 0.85f)), 0.0f, 1.35f);
+			const float TargetEngineVol = FMath::Lerp(0.42f, 0.72f, FMath::Clamp(ThrottleLoad, 0.0f, 1.0f)) * EngineSpin;
+			const float TargetEnginePitch = FMath::Lerp(0.90f, 1.24f, FMath::Clamp(ThrottleLoad / 1.2f, 0.0f, 1.0f)) * FMath::Lerp(0.55f, 1.0f, EngineSpin);
+
+			EngineAudio->SetVolumeMultiplier(FMath::FInterpTo(EngineAudio->VolumeMultiplier, TargetEngineVol, DeltaTime, 5.0f));
+			EngineAudio->SetPitchMultiplier(FMath::FInterpTo(EngineAudio->PitchMultiplier, TargetEnginePitch, DeltaTime, 4.0f));
+
+			if (!bEngineRunning && EngineSpin < 0.015f)
+			{
+				EngineAudio->Stop();
+			}
+		}
+		else if (bEngineRunning && EngineLoopSound)
+		{
+			EngineAudio->SetSound(EngineLoopSound);
+			EngineAudio->SetVolumeMultiplier(0.02f);
+			EngineAudio->SetPitchMultiplier(0.58f);
+			EngineAudio->Play();
+		}
+	}
+
+	// Cabin interior ambience stays active and subtly rises when the diesel motor is killed
+	if (CabinAmbienceAudio && CabinAmbienceAudio->IsPlaying())
+	{
+		const float TargetCabinVol = FMath::Lerp(0.62f, 0.45f, EngineSpin);
+		CabinAmbienceAudio->SetVolumeMultiplier(FMath::FInterpTo(CabinAmbienceAudio->VolumeMultiplier, TargetCabinVol, DeltaTime, 2.5f));
 	}
 
 	// Audio crossfade across the waterline + subtle depth pitch drop

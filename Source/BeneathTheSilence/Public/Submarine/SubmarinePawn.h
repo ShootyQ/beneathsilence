@@ -60,6 +60,12 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Submarine|Sonar")
 	void TriggerSonarPing();
 
+	UFUNCTION(BlueprintCallable, Category = "Submarine|Engine")
+	void ToggleEngine();
+
+	UFUNCTION(BlueprintPure, Category = "Submarine|Engine")
+	bool IsEngineRunning() const { return bEngineRunning; }
+
 	bool IsMantaView() const { return bMantaView; }
 	bool IsMantaPanelOpen() const { return bMantaPanelOpen; }
 	void ToggleMantaPanel() { bMantaPanelOpen = !bMantaPanelOpen; }
@@ -157,6 +163,9 @@ public:
 	// Audio
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Submarine|Audio")
 	TObjectPtr<UAudioComponent> CabinAmbienceAudio;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Submarine|Audio")
+	TObjectPtr<UAudioComponent> EngineAudio;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Submarine|Audio")
 	TObjectPtr<UAudioComponent> UnderwaterAmbienceAudio;
@@ -301,6 +310,9 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UInputAction> IA_TogglePilotMode;
 
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> IA_ToggleEngine;
+
 	// Loaded SFX
 	UPROPERTY(Transient)
 	TObjectPtr<USoundBase> SplashSound;
@@ -310,6 +322,9 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<USoundBase> SwitchClickSound;
+
+	UPROPERTY(Transient)
+	TObjectPtr<USoundBase> EngineLoopSound;
 
 	UPROPERTY(Transient)
 	TWeakObjectPtr<AResearchShip> MotherShip;
@@ -367,6 +382,8 @@ private:
 	TArray<float> MantaProfile;
 	bool bPanoramicView = false;
 	bool bFloodlightsOn = true;
+	bool bEngineRunning = true;
+	float EngineSpin = 1.0f;
 	bool bShowHud = true;
 	float SeatForeAftTrimCm = 0.0f;
 	float HeadYawDeg = 0.0f;

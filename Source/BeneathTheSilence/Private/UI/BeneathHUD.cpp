@@ -79,17 +79,21 @@ void ABeneathHUD::DrawHUD()
 			const FString PingLine = FString::Printf(TEXT("SONAR PING: R/V SAVVY AT %.0f m"), Sub->GetDistanceToShipMeters());
 			DrawText(PingLine, FLinearColor(0.24f, 1.0f, 0.62f, Sub->GetSonarPulseAlpha()), PanelX + 14.0f, PanelY + 144.0f, BodyFont, 1.0f, false);
 		}
+		else if (!Sub->IsEngineRunning())
+		{
+			DrawText(TEXT("STATUS: MOTOR KILLED (SILENT DRIFT)  -  PRESS M TO START"), FLinearColor(1.0f, 0.68f, 0.28f, 1.0f), PanelX + 14.0f, PanelY + 144.0f, BodyFont, 1.0f, false);
+		}
 		else
 		{
 			const FString EnvLine = Sub->GetDepthMeters() > 0.4f ? (Sub->IsAssistedPiloting() ? TEXT("STATUS: SUBMERGED - HOLD RMB TO DRIVE") : TEXT("STATUS: SUBMERGED - MANUAL PILOTING")) : (Sub->IsAssistedPiloting() ? TEXT("STATUS: SURFACE - Q DIVE / RMB DRIVE") : TEXT("STATUS: SURFACE - Q DIVE / E RISE"));
 			DrawText(EnvLine, FLinearColor(0.42f, 0.88f, 0.98f, 0.95f), PanelX + 14.0f, PanelY + 144.0f, BodyFont, 1.0f, false);
 		}
 
-		DrawRect(FLinearColor(0.01f, 0.05f, 0.08f, 0.70f), PanelX, HelpY, FMath::Min(1000.0f, static_cast<float>(Canvas->SizeX) - 48.0f), 28.0f);
+		DrawRect(FLinearColor(0.01f, 0.05f, 0.08f, 0.70f), PanelX, HelpY, FMath::Min(1080.0f, static_cast<float>(Canvas->SizeX) - 48.0f), 28.0f);
 		DrawText(
 			Sub->IsAssistedPiloting()
-				? TEXT("Hold RMB + mouse to drive | Release to hover | Q/E Dive/Rise | Space Stop | R Level | F8 Manual | C View | L Lights | F9 Recover")
-				: TEXT("W/S Thrust | A/D Turn | Q/E Dive/Rise | RMB Look | Space Stop | F8 Assisted | C View | L Lights | F9 Recover"),
+				? TEXT("Hold RMB + mouse to drive | Q/E Dive/Rise | Space Stop | M Motor | R Level | F8 Manual | C View | L Lights | F9 Recover")
+				: TEXT("W/S Thrust | A/D Turn | Q/E Dive/Rise | RMB Look | Space Stop | M Motor | F8 Assisted | C View | L Lights | F9 Recover"),
 			FLinearColor(0.80f, 0.92f, 0.96f, 0.95f),
 			PanelX + 12.0f,
 			HelpY + 6.0f,
@@ -197,7 +201,12 @@ void ABeneathHUD::DrawManta(const ASubmarinePawn* Sub)
 	};
 
 	Label(FString::Printf(TEXT("%.1f kt"), Sub->GetSpeedKnots()), 524, 70, 19, 89, Ice);
-	Label(Sub->AreFloodlightsOn() ? TEXT("LIGHTS ON") : TEXT("LIGHTS OFF"), 524, 92, 14, 88, Aqua);
+	Label(
+		!Sub->IsEngineRunning()
+			? TEXT("MOTOR OFF [M]")
+			: (Sub->AreFloodlightsOn() ? TEXT("LIGHTS ON") : TEXT("LIGHTS OFF")),
+		524, 92, 14, 96,
+		!Sub->IsEngineRunning() ? FLinearColor(1.0f, 0.68f, 0.28f) : Aqua);
 	Label(FString::Printf(TEXT("%.1f m"), Sub->GetDepthMeters()), 758, 53, 26, 152, Ice);
 	Stroke(840, 40, 840, 65, FLinearColor(0.05f,0.43f,0.48f));
 	Label(FString::Printf(TEXT("%.2f bar"), Sub->GetPressureAtm()*1.01325f), 922, 53, 24, 152, Ice);
