@@ -3,7 +3,7 @@ import unreal
 
 def create():
     folder="/Game/Assets/Seabed"
-    name="M_ShelfOptics583"
+    name="M_ShelfOptics585"
     assets=unreal.EditorAssetLibrary
     path=folder+"/"+name
     mat=assets.load_asset(path) if assets.does_asset_exist(path) else unreal.AssetToolsHelpers.get_asset_tools().create_asset(name,folder,unreal.Material,unreal.MaterialFactoryNew())
@@ -48,6 +48,13 @@ def create():
     code.set_editor_property("output_type",unreal.CustomMaterialOutputType.CMOT_FLOAT3)
     pairs=[(scene,"Color","SceneRGB"),(depth,"Color","DepthCm"),(strength,"","Strength"),(day,"","Day"),(dive,"","DiveDepth")]
     pairs.extend([(packed,"","WrappedPos"),(clock,"","WaveClock"),(sun,"","SunSlope"),(gain,"","RippleGain")])
+    pairs.append((node(unreal.MaterialExpressionCameraVectorWS,-900,1680),"","ToEye"))
+    pairs.append((param("LivingSurface",0.,1820),"","Live"))
+    for i,key in enumerate(("EntryClock","SwellWeather","WaveSouth","WaveCentre","WaveNorth")):
+        v=node(unreal.MaterialExpressionVectorParameter,-900,2020+i*200)
+        v.set_editor_property("parameter_name",key)
+        v.set_editor_property("default_value",unreal.LinearColor(0,0,0,1))
+        pairs.append((v,"",key))
     inputs=[]
     for _,_,name in pairs:
         a=unreal.CustomInput()
@@ -62,6 +69,11 @@ float deep=smoothstep(18.0,95.0,DiveDepth);
 // More transparent tropical water: keep warm colors on nearby reefs,
 // with stronger blue absorption/scattering only as distance/depth increases.
 float3 extinction=lerp(float3(.032,.014,.009),float3(.16,.10,.075),deep);
+float chop=saturate(SunSlope.z);
+float storm=saturate(SwellWeather.z);
+float rough=max(chop,storm);
+float activeWave=Live*(1.0-smoothstep(44.,64.,DiveDepth));
+extinction*=lerp(1.,lerp(.77,1.8,rough),Live*(1.-deep));
 float3 transmission=exp(-extinction*metres);
 float daylight=saturate(Day)*(1.0-deep*0.97);
 float3 scatter=lerp(float3(.018,.047,.064),float3(.105,.56,.73),daylight);
@@ -80,8 +92,23 @@ float sunlit=smoothstep(.25,.78,Day)*(1.0-smoothstep(22.0,52.0,DiveDepth));
 float weight=saturate(Strength)*sunlit*rangeMask*sunMask*smoothstep(.0,1.4,metres);
 weight*=smoothstep(.045,.27,luma)*clamp(RippleGain,0.0,2.0);
 float2 q=worldM.xy-waterZ*SunSlope.xy;
-float chop=saturate(SunSlope.z);
-float t=WaveClock;
+// Quadratic patch of measured heights, in metres, around the sun entry point.
+float2 localUV=saturate(.5+(q-EntryClock.xy)/18.);
+float2 invUV=1.-localUV;
+float3 bx=float3(invUV.x*invUV.x,2.*localUV.x*invUV.x,localUV.x*localUV.x);
+float3 by=float3(invUV.y*invUV.y,2.*localUV.y*invUV.y,localUV.y*localUV.y);
+float3 rows=float3(dot(WaveSouth.xyz,bx),dot(WaveCentre.xyz,bx),dot(WaveNorth.xyz,bx));
+float swell=dot(rows,by);
+float2 tilt=clamp(float2(WaveCentre.z-WaveCentre.x,WaveNorth.y-WaveSouth.y)/18.,-.18,.18);
+float2 wind=SwellWeather.xy;
+float t=activeWave>0. ? EntryClock.z : WaveClock;
+float2 flow=float2(dot(q,wind),dot(q,float2(-wind.y,wind.x)));
+float shadow=sin(flow.x*.56+.21*flow.y-t*1.07+swell*1.9)
+            *cos(flow.y*.34-t*.37+swell);
+float cloud=clamp(.14*shadow+.12*swell,-.27,.21);
+float daylightMask=activeWave*sunlit*saturate(RippleGain)*(1.-storm);
+lit*=1.+cloud*daylightMask*rangeMask*sunMask*smoothstep(0.,2.,metres);
+q+=activeWave*(tilt*min(waterZ,22.)*.34+wind*swell*.18);
 float2 warped=q+(.18+.08*chop)*sin(q.yx*2.17+float2(t*.67,-t*.49))
                +.10*cos(q.xy*3.16+q.yx*1.31+float2(-t*.43,t*.58));
 float3 waves=sin(float3(dot(warped,float2(4.8,1.2)),dot(warped,float2(-1.7,5.1)),
@@ -97,6 +124,35 @@ float pools=sin(dot(q,float2(.68,.37))+t*.42+.55*waves.x)
 float glint=network*(.87-.27*chop)-.09+.17*pools;
 lit+=clamp(weight*glint,-.65,.98)*float3(1.0,.98,.84)*lit*(1.0-saturate(lit));
 float3 underwater=lit*transmission+scatter*(1.0-transmission);
+// Only shade upward rays reaching the waterline. Scene depth is axial,
+// so compare reconstructed world height, allowing for non-depth-writing water.
+float3 ray=-normalize(ToEye.xyz);
+float above=DepthCm.r>100000. ? 1. : smoothstep(-.85-2.4*chop,-.05,worldM.z);
+float surface=activeWave*smoothstep(.0,.3,Day)*above*smoothstep(.10,.40,ray.z)*smoothstep(0.,1.5,metres);
+[branch] if (surface>.0001)
+{
+    float2 entry=EntryClock.xy+DiveDepth*(SunSlope.xy+ray.xy/max(.10,ray.z));
+    float2 phase=float2(dot(entry,wind),dot(entry,float2(-wind.y,wind.x)));
+    float2 ripples=sin(phase*float2(2.1,3.2)+phase.yx*.74-t*float2(1.54,-1.16)+WaveCentre.y);
+    float2 bend=tilt*.42+ripples*(.005+.014*chop);
+    // Offset existing surface reflections only. Reject taps on foreground silhouettes.
+    float2 baseUV=GetDefaultSceneTextureUV(Parameters,14);
+    float2 warpedUV=ClampSceneTextureUV(baseUV+bend*.055,14);
+    float tapDepth=SceneTextureLookup(warpedUV,1,false).r;
+    float3 reflection=SceneTextureLookup(warpedUV,14,false).rgb;
+    float safeTap=smoothstep(280.,400.,tapDepth)*(1.-smoothstep(.015,.065,abs(tapDepth-DepthCm.r)/max(1.,DepthCm.r)));
+    float3 shimmer=lerp(original,reflection,safeTap*.72);
+    float3 sunRay=normalize(float3(-SunSlope.xy+bend,1.));
+    float d2=dot(ray-sunRay,ray-sunRay);
+    float disk=1.-smoothstep(.000026,.00019,d2);
+    float halo=.31*exp(-d2*37.)+.42*exp(-d2*560.);
+    float skyWindow=smoothstep(.62,.72,ray.z+dot(ray.xy,bend));
+    float shaft=daylightMask*(1.-.43*chop)*exp(-.024*DiveDepth);
+    float3 ceiling=lerp(shimmer,scatter,1.-exp(-.024*DiveDepth/max(.18,ray.z)));
+    ceiling+=skyWindow*float3(.11,.22,.23)*daylight*(1.+.13*ripples.x)*(1.-.55*rough);
+    ceiling+=float3(1.,.94,.72)*shaft*(halo+disk*1.35)*(1.+.09*ripples.y);
+    underwater=lerp(underwater,saturate(ceiling),surface);
+}
 return lerp(SceneRGB.rgb,underwater,saturate(Strength));
 """)
     for src,out,inp in pairs:

@@ -38,6 +38,8 @@ namespace
 {
 	TAutoConsoleVariable<float> CVarSubMouseScale(TEXT("bts.MouseScale"),1.5f,
 		TEXT("Assisted RMB yaw and pitch multiplier. 1 restores original response."));
+	TAutoConsoleVariable<float> CVarLivingSurface(TEXT("bts.LivingSurface"),1.0f,
+		TEXT("Wave shadows, underside shimmer, refracted sun and sea-state visibility (0/1)."));
 	TAutoConsoleVariable<float> CVarSunDetail(TEXT("bts.SunDetail"),1.0f,
 		TEXT("Underwater caustics and shafts: 0 off, 1 normal, 2 amplified."));
 	// First-person camera positions inside Cockpit 07 v2 (UE cm: +X forward toward bow dome, +Z up)
@@ -190,7 +192,12 @@ void ASubmarinePawn::BeginPlay()
 	}
 
 	LoadCockpitAssets();
-	UMaterialInterface* Optics=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Assets/Seabed/M_ShelfOptics583.M_ShelfOptics583"),nullptr,LOAD_NoWarn);
+	UMaterialInterface* Optics=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Assets/Seabed/M_ShelfOptics585.M_ShelfOptics585"),nullptr,LOAD_NoWarn);
+	if (!Optics)
+	{
+		UE_LOG(LogTemp,Warning,TEXT("BTS585: Missing living surface. Execute Tools/UE5/setup_living_surface.py outside Play."));
+		Optics=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Assets/Seabed/M_ShelfOptics583.M_ShelfOptics583"),nullptr,LOAD_NoWarn);
+	}
 	if (!Optics)
 	{
 		UE_LOG(LogTemp,Warning,TEXT("BTS583: New optics missing. Run setup_underwater_visuals.py outside Play."));
@@ -203,7 +210,7 @@ void ASubmarinePawn::BeginPlay()
 		{
 			WaterOpticsMaterial->SetScalarParameterValue(TEXT("WaterStrength"),0.0f);
 			PilotCamera->PostProcessSettings.AddBlendable(WaterOpticsMaterial.Get(),1.0f);
-			UE_LOG(LogTemp,Display,TEXT("BTS583: Camera %s, assisted mouse scale %.2f"),*Optics->GetName(),CVarSubMouseScale.GetValueOnGameThread());
+			UE_LOG(LogTemp,Display,TEXT("BTS585: Camera %s, assisted mouse scale %.2f"),*Optics->GetName(),CVarSubMouseScale.GetValueOnGameThread());
 		}
 	}
 	HeadingDeg = GetActorRotation().Yaw;
@@ -1081,6 +1088,36 @@ void ASubmarinePawn::UpdateUnderwaterOpticsAndAudio(float DeltaTime)
 			const float Chop = FMath::SmoothStep(.25f, 5.0f, SunShip->GetEstimatedWaveHeightMeters());
 			WaterOpticsMaterial->SetVectorParameterValue(TEXT("SunProjection"),
 				FLinearColor(Slope * FMath::Cos(Yaw), Slope * FMath::Sin(Yaw), Chop, 1.0f));
+
+			const float Living=bUnderwaterNow ? FMath::Clamp(CVarLivingSurface.GetValueOnGameThread(),0.f,1.f) : 0.f;
+			WaterOpticsMaterial->SetScalarParameterValue(TEXT("LivingSurface"),Living);
+			if (Living>0.f)
+			{
+				const FOceanWaveParams Params=SunShip->GetOceanWaveParams();
+				const float Wind=FMath::DegreesToRadians(Params.WindDirectionDeg);
+				const float Storm=SunShip->GetOceanMood()==EOceanMoodPreset::HeavyStormFog ? 1.f : 0.f;
+				WaterOpticsMaterial->SetVectorParameterValue(TEXT("SwellWeather"),
+					FLinearColor(FMath::Cos(Wind),FMath::Sin(Wind),Storm,1.f));
+				if (CurrentDepthM<65.f)
+				{
+					// Trace against mean sea level to keep the sampling patch stable as the sub bobs.
+					const FVector Eye=PilotCamera ? PilotCamera->GetComponentLocation() : GetActorLocation();
+					const FVector Entry=Eye+FVector(Slope*FMath::Cos(Yaw),Slope*FMath::Sin(Yaw),-1.0)*Eye.Z;
+					WaterOpticsMaterial->SetVectorParameterValue(TEXT("EntryClock"),
+						FLinearColor(Entry.X*.01,Entry.Y*.01,FOceanWaveSampler::GetWaterTimeSeconds(GetWorld()),1.f));
+					static const FName Rows[]={TEXT("WaveSouth"),TEXT("WaveCentre"),TEXT("WaveNorth")};
+					for (int32 Row=0;Row<3;++Row)
+					{
+						float Heights[3];
+						for (int32 Col=0;Col<3;++Col)
+						{
+							const FVector P=Entry+FVector((Col-1)*900.,(Row-1)*900.,0.);
+							Heights[Col]=FOceanWaveSampler::SampleSurfaceHeight(GetWorld(),P,Params).SurfaceZ*.01f;
+						}
+						WaterOpticsMaterial->SetVectorParameterValue(Rows[Row],FLinearColor(Heights[0],Heights[1],Heights[2],1.f));
+					}
+				}
+			}
 		}
 	}
 	if (ShelfMaterial)

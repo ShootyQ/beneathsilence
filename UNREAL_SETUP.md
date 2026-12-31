@@ -201,3 +201,11 @@ Close Unreal, pull, rebuild the editor, then reopen L_OceanShowcase outside Play
 Assisted RMB input now defaults to 1.5 times previous yaw/pitch sensitivity, with faster pitch smoothing. Manual look and keyboard controls are unchanged. In the console use bts.MouseScale 1 for previous input gain, 1.5 for default or 2 for double. The multiplier is clamped to 0.25–4. Pitch smoothing is independent of this multiplier.
 
 Compare at Morning, 18–20 m, facing sunlit sand. Use bts.SunDetail 0 to disable shafts and caustics, 1 to restore or 2 to emphasize them. The setting leaves water color, fog and exposure alone. Shafts fade by 30 m from the camera and caustics have broader moving patches. If no difference is visible, check the two material names and shader errors. Console adjustments are for the current session.
+
+## Phase 5.8.5 — Living ocean surface
+
+Close Unreal, pull, rebuild the editor and execute Tools/UE5/setup_living_surface.py outside Play. This only saves M_ShelfOptics585. Wait for shaders. Start a fresh Play session and check for BTS585: Camera M_ShelfOptics585. Older optics remain a fallback if the new asset is absent. The shaft material remains M_ShelfRays583.
+
+At 8–15 m in Calm, Morning, face heading 130°, pitch up 46°. At Noon use 145° and pitch up 60–65°. Hover and compare bts.LivingSurface 0 and 1. Look down across a sand/rock boundary for moving shade. Compare Calm, Storm, Storm Fog and Night. Check cockpit edges, recovery, an overhead arch and GPU/CPU times. The disk follows the central refracted sun direction and shifts with swell.
+
+Nine buoyancy queries per submerged frame above 65 m sample an 18 m patch near the entry point. Broad shading uses these heights, wind and the water clock. Fine ripples are procedural. Reflection distortion reuses the rendered image with a depth guard. This camera effect approximates surface visibility from scene depth and mean sea level. It cannot reflect off-screen objects or guarantee occlusion under every shallow overhang. The new surface fades out by 64 m. Weather changes attenuation without raising exposure. Local tests: python Tools/UE5/test_living_surface.py.

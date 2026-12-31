@@ -1,4 +1,4 @@
-"""Phase 5.8.3: install shared caustics and tropical visuals in the existing level."""
+"""Phase 5.8.5: install shared caustics and tropical visuals in the existing level."""
 from pathlib import Path
 import sys
 import unreal
@@ -33,7 +33,7 @@ def install():
     folder=PROJECT/"Saved"/"FishSwimBuild"
     optics=create_water_optics()
     rays=sun_material(folder)
-    if optics.get_name()!="M_ShelfOptics583" or rays.get_name()!="M_ShelfRays583":
+    if optics.get_name()!="M_ShelfOptics585" or rays.get_name()!="M_ShelfRays583":
         raise RuntimeError("Old lighting modules loaded. Restart Unreal and rerun setup_underwater_visuals.py.")
     sand_folder=PROJECT/"Saved"/"NaturalSandBuild"
     if not all((sand_folder/n).is_file() for n in ("natural_sand_color.png","natural_sand_normal.png")):
@@ -66,7 +66,7 @@ def install():
     life.set_editor_property("ray_strength",.34)
     if not unreal.get_editor_subsystem(unreal.LevelEditorSubsystem).save_current_level():
         raise RuntimeError("Level save failed; save manually.")
-    unreal.log("[BTS583] M_ShelfOptics583 and M_ShelfRays583 installed. Shared caustics, tropical optics, sands, sun shafts and eight fish updated, "+str(len(seen))+" coral shaders, 220m draw distance, camera depth optics saved. Wait for shader compilation before Play.")
+    unreal.log("[BTS585] M_ShelfOptics585 and M_ShelfRays583 installed. Shared caustics, tropical optics, sands, sun shafts and eight fish updated, "+str(len(seen))+" coral shaders, 220m draw distance, camera depth optics saved. Wait for shader compilation before Play.")
 
 if __name__=="__main__":
     install()
