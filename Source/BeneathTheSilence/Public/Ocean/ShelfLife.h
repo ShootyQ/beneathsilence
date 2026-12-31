@@ -96,6 +96,6 @@ private:
 	void BuildMarineSnow();
 	void UpdateMarineSnow(const FVector& Observer, bool bSubmerged);
 	void Simulate(float Dt, const FVector& Observer, bool bSubmerged);
-	void RenderFish(float Alpha);
+	void RenderFish(float Alpha, const FVector& Observer, bool bAvoidSub);
 	void UpdateLight(float Daylight, float Depth, bool bSubmerged);
 };

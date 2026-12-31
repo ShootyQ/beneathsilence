@@ -364,7 +364,7 @@ void SOceanControlPanel::Construct(const FArguments& InArgs)
 										const ASubmarinePawn* Sub = GetSubmarine();
 										return FText::FromString(Sub ? FString::Printf(TEXT("%+.0f cm"), Sub->GetSeatForeAftOffsetCm()) : TEXT("--"));
 									}),
-									-45.0f, 55.0f,
+									-45.0f, 45.0f,
 									TAttribute<float>::CreateLambda([this]()
 									{
 										const ASubmarinePawn* Sub = GetSubmarine();

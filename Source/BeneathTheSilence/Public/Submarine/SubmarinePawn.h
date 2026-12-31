@@ -11,6 +11,7 @@ class UCameraComponent;
 class UInputAction;
 class UInputMappingContext;
 class UMaterialInstanceDynamic;
+class UMaterialParameterCollection;
 class UPointLightComponent;
 class USceneComponent;
 class USoundBase;
@@ -48,7 +49,7 @@ public:
 	void ToggleCockpitViewMode();
 
 	UFUNCTION(BlueprintCallable, Category = "Submarine|Camera")
-	void SetSeatForeAftOffsetCm(float NewOffsetCm) { SeatForeAftTrimCm = FMath::Clamp(NewOffsetCm, -45.0f, 55.0f); }
+	void SetSeatForeAftOffsetCm(float NewOffsetCm) { SeatForeAftTrimCm = FMath::Clamp(NewOffsetCm, -45.0f, 45.0f); }
 
 	UFUNCTION(BlueprintPure, Category = "Submarine|Camera")
 	float GetSeatForeAftOffsetCm() const { return SeatForeAftTrimCm; }
@@ -246,6 +247,7 @@ private:
 	float SedimentProximity = 0.0f;
 	void UpdateCameraAndYoke(float DeltaTime);
 	void UpdateUnderwaterOpticsAndAudio(float DeltaTime);
+	void UpdateSubmarineWaterMask(bool bActive);
 	void PlayOneShot(USoundBase* Sound, float Volume = 0.85f, float Pitch = 1.0f);
 
 	// Runtime Enhanced Input assets
@@ -318,6 +320,8 @@ private:
 	TObjectPtr<UMaterialInstanceDynamic> ShelfMaterial;
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> WaterOpticsMaterial;
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialParameterCollection> SubmarineWaterMaskMPC;
 
 	// Launch animation state
 	bool bLaunching = false;

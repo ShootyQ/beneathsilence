@@ -30,9 +30,11 @@
 #include "InputCoreTypes.h"
 #include "InputMappingContext.h"
 #include "InputModifiers.h"
+#include "Kismet/KismetMaterialLibrary.h"
 #include "Modules/ModuleManager.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
+#include "Materials/MaterialParameterCollection.h"
 #include "Sound/SoundBase.h"
 
 namespace
@@ -46,10 +48,12 @@ namespace
 	TAutoConsoleVariable<float> CVarSunDetail(TEXT("bts.SunDetail"),1.0f,
 		TEXT("Underwater caustics and shafts: 0 off, 1 normal, 2 amplified."));
 	// First-person camera positions inside Cockpit 07 v2 (UE cm: +X forward toward bow dome, +Z up)
-	const FVector FullCockpitEyeCm(-42.0f, 0.0f, 3.5f);
-	const FVector PanoramicEyeCm(26.0f, 0.0f, 6.0f);
-	constexpr float FullCockpitFov = 66.0f;
-	constexpr float PanoramicFov = 66.0f;
+	// Positioned close enough to the forward & side viewports for an expansive reef view while keeping
+	// the rugged riveted window mullions and helm yoke framed cleanly.
+	const FVector FullCockpitEyeCm(-14.0f, 0.0f, 4.5f);
+	const FVector PanoramicEyeCm(22.0f, 0.0f, 6.0f);
+	constexpr float FullCockpitFov = 72.0f;
+	constexpr float PanoramicFov = 74.0f;
 
 	// Center console yoke socket position in Actor +X forward space
 	const FVector HelmBasePosCm(84.0f, 0.0f, -39.0f);
@@ -221,12 +225,19 @@ void ASubmarinePawn::BeginPlay()
 			UE_LOG(LogTemp,Display,TEXT("BTS586: Camera %s, assisted mouse scale %.2f"),*Optics->GetName(),CVarSubMouseScale.GetValueOnGameThread());
 		}
 	}
+	SubmarineWaterMaskMPC = LoadObject<UMaterialParameterCollection>(
+		nullptr,
+		TEXT("/Game/Assets/Ocean/MPC_SubmarineWaterMask.MPC_SubmarineWaterMask"),
+		nullptr,
+		LOAD_NoWarn);
+	UpdateSubmarineWaterMask(false);
 	HeadingDeg = GetActorRotation().Yaw;
 	RegisterInputContext();
 }
 
 void ASubmarinePawn::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	UpdateSubmarineWaterMask(false);
 	SetUnderwaterVolumetricGuard(false);
 	if (ShelfMaterial) ShelfMaterial->SetScalarParameterValue(TEXT("ShelfDaylight"), 0.0f);
 	if (WaterOpticsMaterial) WaterOpticsMaterial->SetScalarParameterValue(TEXT("WaterStrength"),0.0f);
@@ -328,7 +339,7 @@ void ASubmarinePawn::BeginSternLaunch(AResearchShip* InMotherShip, const FVector
 	bWasMouseDriving = false;
 	bAllStopLatched = false;
 	CurrentDepthM = 0.0f;
-	LastWaterSurfaceZCm = WaterTargetCm.Z - 55.0f;
+	LastWaterSurfaceZCm = WaterTargetCm.Z - 118.0f;
 	TargetHeadYawDeg = 0.0f;
 	TargetHeadPitchDeg = -2.0f;
 	HeadYawDeg = 0.0f;
@@ -378,6 +389,7 @@ void ASubmarinePawn::RequestRecoverToShip()
 	}
 
 	ClearSediment();
+	UpdateSubmarineWaterMask(false);
 	SetActorHiddenInGame(true);
 	Ship->OnSubmarineRecovered();
 	PC->Possess(Ship);
@@ -609,6 +621,7 @@ void ASubmarinePawn::Tick(float DeltaTime)
 
 	if (IsHidden())
 	{
+		UpdateSubmarineWaterMask(false);
 		return;
 	}
 
@@ -625,6 +638,7 @@ void ASubmarinePawn::Tick(float DeltaTime)
 	}
 
 	UpdateCameraAndYoke(ClampedDt);
+	UpdateSubmarineWaterMask(true);
 	UpdateUnderwaterOpticsAndAudio(ClampedDt);
 
 	ForwardInputFrame = 0.0f;
@@ -713,7 +727,6 @@ void ASubmarinePawn::UpdateSubmarinePhysics(float DeltaTime)
 	const FOceanWaveSampler::FSampleResult CenterWave = FOceanWaveSampler::SampleSurfaceHeight(World, ActorLocCm, WaveParams);
 	const float WaterSurfaceZCm = CenterWave.SurfaceZ;
 	LastWaterSurfaceZCm = WaterSurfaceZCm;
-	const float FreeboardTargetZCm = WaterSurfaceZCm + 55.0f;
 
 	// Hold-to-drive: RMB moves along the actual hull attitude; on release
 	// preserve the observation attitude and stop instead of coasting past it.
@@ -740,6 +753,24 @@ void ASubmarinePawn::UpdateSubmarinePhysics(float DeltaTime)
 	HeadingDeg = FRotator::NormalizeAxis(HeadingDeg + TurnInput * MaxYawRateDegS * DeltaTime + MouseTurn);
 	const FRotator YawRot(0.0f, HeadingDeg, 0.0f);
 	const FVector ForwardXY = YawRot.Vector();
+	const FVector RightXY = FRotationMatrix(YawRot).GetScaledAxis(EAxis::Y);
+
+	// Sample footprint wave envelope when near the surface so passing wave crests
+	// lift the floating dry cabin cleanly above the water (cabin floor is at Z=-105cm).
+	float HBow = WaterSurfaceZCm;
+	float HStern = WaterSurfaceZCm;
+	float HPort = WaterSurfaceZCm;
+	float HStbd = WaterSurfaceZCm;
+	const bool bNearSurfaceNow = (ActorLocCm.Z >= WaterSurfaceZCm - 450.0f);
+	if (bNearSurfaceNow)
+	{
+		HBow = FOceanWaveSampler::SampleSurfaceHeight(World, ActorLocCm + ForwardXY * 220.0f, WaveParams).SurfaceZ;
+		HStern = FOceanWaveSampler::SampleSurfaceHeight(World, ActorLocCm - ForwardXY * 220.0f, WaveParams).SurfaceZ;
+		HPort = FOceanWaveSampler::SampleSurfaceHeight(World, ActorLocCm - RightXY * 160.0f, WaveParams).SurfaceZ;
+		HStbd = FOceanWaveSampler::SampleSurfaceHeight(World, ActorLocCm + RightXY * 160.0f, WaveParams).SurfaceZ;
+	}
+	const float LocalCrestZCm = FMath::Max(WaterSurfaceZCm, FMath::Max(FMath::Max(HBow, HStern), FMath::Max(HPort, HStbd)));
+	const float FreeboardTargetZCm = FMath::Lerp(WaterSurfaceZCm, LocalCrestZCm, 0.65f) + 118.0f;
 
 	// Keyboard remains usable independently; Q/E override vertical thrust.
 	const float Thrust = bAllStopLatched ? 0.0f : (FMath::Abs(ForwardInputFrame) > 0.01f ? ForwardInputFrame : (bDriving ? 1.0f : 0.0f));
@@ -769,7 +800,7 @@ void ASubmarinePawn::UpdateSubmarinePhysics(float DeltaTime)
 	const bool bNearSurface = (NextLocCm.Z >= WaterSurfaceZCm - 120.0f);
 	if (bNearSurface && TargetVerticalVel >= -0.05f)
 	{
-		const float SmoothZ = FMath::FInterpTo(NextLocCm.Z, FreeboardTargetZCm, DeltaTime, 3.0f);
+		const float SmoothZ = FMath::FInterpTo(NextLocCm.Z, FreeboardTargetZCm, DeltaTime, 4.2f);
 		NextLocCm.Z = FMath::Min(SmoothZ, FreeboardTargetZCm + 65.0f);
 		if (VelocityMS.Z > 0.0f && NextLocCm.Z >= FreeboardTargetZCm)
 		{
@@ -818,12 +849,6 @@ void ASubmarinePawn::UpdateSubmarinePhysics(float DeltaTime)
 	float WaveRollDeg = 0.0f;
 	if (SurfaceWeight > 0.02f)
 	{
-		const FVector RightXY = FRotationMatrix(YawRot).GetScaledAxis(EAxis::Y);
-		const float HBow = FOceanWaveSampler::SampleSurfaceHeight(World, NextLocCm + ForwardXY * 220.0f, WaveParams).SurfaceZ;
-		const float HStern = FOceanWaveSampler::SampleSurfaceHeight(World, NextLocCm - ForwardXY * 220.0f, WaveParams).SurfaceZ;
-		const float HPort = FOceanWaveSampler::SampleSurfaceHeight(World, NextLocCm - RightXY * 160.0f, WaveParams).SurfaceZ;
-		const float HStbd = FOceanWaveSampler::SampleSurfaceHeight(World, NextLocCm + RightXY * 160.0f, WaveParams).SurfaceZ;
-
 		WavePitchDeg = FMath::Clamp(FMath::RadiansToDegrees(FMath::Atan2(HBow - HStern, 440.0f)) * 0.55f, -9.0f, 9.0f);
 		WaveRollDeg = FMath::Clamp(FMath::RadiansToDegrees(FMath::Atan2(HPort - HStbd, 320.0f)) * 0.55f, -9.0f, 9.0f);
 	}
@@ -1024,6 +1049,42 @@ void ASubmarinePawn::UpdateCameraAndYoke(float DeltaTime)
 		const FRotator CurrentHelmRot = HelmPivot->GetRelativeRotation();
 		HelmPivot->SetRelativeRotation(FMath::RInterpTo(CurrentHelmRot, FRotator(YokePitch, 0.0f, YokeRoll), DeltaTime, 8.0f));
 	}
+}
+
+void ASubmarinePawn::UpdateSubmarineWaterMask(bool bActive)
+{
+	if (!SubmarineWaterMaskMPC)
+	{
+		return;
+	}
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	// Cockpit 07 v2 oriented hull box center (+13 cm forward, -10 cm vertical)
+	// and half-extents (X=134 cm, Y=142 cm, Z=102 cm) keep the ocean surface
+	// mesh cleanly outside the dry cabin windows during surface rides and dives.
+	const FTransform HullXform = GetActorTransform();
+	const FVector CabinCenterWorld = HullXform.TransformPosition(FVector(13.0f, 0.0f, -10.0f));
+	const FVector Fwd = HullXform.GetUnitAxis(EAxis::X);
+	const FVector Right = HullXform.GetUnitAxis(EAxis::Y);
+	const FVector Up = HullXform.GetUnitAxis(EAxis::Z);
+	const float ActiveFlag = bActive ? 1.0f : 0.0f;
+
+	UKismetMaterialLibrary::SetVectorParameterValue(
+		World, SubmarineWaterMaskMPC.Get(), TEXT("SubHullCenterRadius"),
+		FLinearColor(static_cast<float>(CabinCenterWorld.X), static_cast<float>(CabinCenterWorld.Y), static_cast<float>(CabinCenterWorld.Z), bActive ? 185.0f : 0.0f));
+	UKismetMaterialLibrary::SetVectorParameterValue(
+		World, SubmarineWaterMaskMPC.Get(), TEXT("SubHullForward"),
+		FLinearColor(static_cast<float>(Fwd.X), static_cast<float>(Fwd.Y), static_cast<float>(Fwd.Z), ActiveFlag));
+	UKismetMaterialLibrary::SetVectorParameterValue(
+		World, SubmarineWaterMaskMPC.Get(), TEXT("SubHullRight"),
+		FLinearColor(static_cast<float>(Right.X), static_cast<float>(Right.Y), static_cast<float>(Right.Z), 142.0f));
+	UKismetMaterialLibrary::SetVectorParameterValue(
+		World, SubmarineWaterMaskMPC.Get(), TEXT("SubHullUp"),
+		FLinearColor(static_cast<float>(Up.X), static_cast<float>(Up.Y), static_cast<float>(Up.Z), 102.0f));
 }
 
 void ASubmarinePawn::UpdateShallowSunFill(float /*WaterSurfaceZCm*/, float /*Daylight*/)

@@ -7,6 +7,8 @@
 #include "Engine/SkeletalMesh.h"
 #include "Animation/AnimSequence.h"
 #include "Animation/Skeleton.h"
+#include "GameFramework/PlayerController.h"
+#include "Submarine/SubmarinePawn.h"
 
 AMegalodonRoamer::AMegalodonRoamer()
 {
@@ -198,7 +200,35 @@ void AMegalodonRoamer::Tick(float DeltaSeconds)
 	const float Dt = FMath::Min(DeltaSeconds,.1f);
 	Clock += Dt;
 	Angle = FMath::Fmod(Angle + CruiseSpeedMS * 100.0f / RadiusCm * Dt,static_cast<float>(TWO_PI));
-	const FVector P = RouteCenter + FVector(FMath::Cos(Angle)*RadiusCm,FMath::Sin(Angle)*RadiusCm,FMath::Sin(Clock*.35f)*55.0f);
+	FVector P = RouteCenter + FVector(FMath::Cos(Angle)*RadiusCm,FMath::Sin(Angle)*RadiusCm,FMath::Sin(Clock*.35f)*55.0f);
+
+	// Keep the giant shark cleanly outside the submarine cabin if the pilot parks in its lane.
+	FVector TargetAvoid = FVector::ZeroVector;
+	if (const UWorld* World = GetWorld())
+	{
+		const APlayerController* PC = World->GetFirstPlayerController();
+		const ASubmarinePawn* Sub = PC ? Cast<ASubmarinePawn>(PC->GetPawn()) : nullptr;
+		if (Sub && !Sub->IsHidden())
+		{
+			const FVector SubLoc = Sub->GetActorLocation();
+			const double KeepOutCm = FMath::Max(1100.0, static_cast<double>(LengthMeters) * 65.0);
+			const FVector FromSub = P - SubLoc;
+			const double Dist = FromSub.Size();
+			if (Dist < KeepOutCm)
+			{
+				FVector OutDir(FromSub.X, FromSub.Y, FromSub.Z * 0.35);
+				if (!OutDir.Normalize())
+				{
+					OutDir = FVector(FMath::Cos(Angle), FMath::Sin(Angle), 0.0);
+				}
+				TargetAvoid = OutDir * (KeepOutCm - Dist + 120.0);
+			}
+		}
+	}
+	SubAvoidOffset = (Dt > 0.0f) ? FMath::VInterpTo(SubAvoidOffset, TargetAvoid, Dt, 2.2f) : TargetAvoid;
+	P += SubAvoidOffset;
+	P.Z = FMath::Min(P.Z, -320.0);
+
 	const float Yaw = FMath::RadiansToDegrees(Angle) + 90.0f;
 	SetActorLocationAndRotation(P,FRotator(FMath::Cos(Clock*.35f)*1.0f,Yaw+FMath::Sin(Clock*2.7f)*1.5f,-5.0f+FMath::Sin(Clock*2.7f)*2.0f));
 	UpdatePose();

@@ -51,6 +51,7 @@ private:
 	TArray<int32> TailBones;
 	TArray<FVector> ParentUpAxes;
 	FVector RouteCenter = FVector::ZeroVector;
+	FVector SubAvoidOffset = FVector::ZeroVector;
 	float RadiusCm = 2600.0f;
 	float Angle = 0.0f;
 	float Clock = 0.0f;

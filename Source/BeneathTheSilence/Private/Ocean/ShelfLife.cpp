@@ -136,7 +136,7 @@ void AShelfLife::BeginPlay()
 	Simulate(0,FVector::ZeroVector,false);
 	PreviousTransforms=BatchTransforms;
 	DisplayTransforms=BatchTransforms;
-	RenderFish(1.0f);
+	RenderFish(1.0f,FVector::ZeroVector,false);
 }
 
 void AShelfLife::BuildSchools()
@@ -382,15 +382,16 @@ void AShelfLife::Simulate(float Dt, const FVector& Observer, bool bSubmerged)
 		
 		FVector Target=Group.Home+FVector(FMath::Cos(Angle)*Group.Radius,FMath::Sin(Angle)*Group.Radius*.75f,0);
 		FVector Avoid=FVector::ZeroVector;
+		if (bSubmerged)
+		{
+			const double SchoolKeepOut = (Group.Species < 6) ? 1050.0 : 1250.0;
+			const FVector Delta=Group.Center-Observer;
+			const double Dist=Delta.Size();
+			if (Dist<SchoolKeepOut && Dist>1.0)
+				Avoid+=Delta.GetSafeNormal2D()*((SchoolKeepOut-Dist)*0.95);
+		}
 		if (Group.Species<6)
 		{
-			if (bSubmerged)
-			{
-				const FVector Delta=Group.Center-Observer;
-				const double Dist=Delta.Size();
-				if (Dist<850 && Dist>1)
-					Avoid+=Delta.GetSafeNormal2D()*((850-Dist)*.65);
-			}
 			for (const FVector& P : Predators)
 			{
 				const FVector Delta=Group.Center-P;
@@ -398,7 +399,7 @@ void AShelfLife::Simulate(float Dt, const FVector& Observer, bool bSubmerged)
 				if (Dist<700 && Dist>1) Avoid+=Delta.GetSafeNormal2D()*((700-Dist)*.7);
 			}
 		}
-		Group.Avoid=FMath::VInterpTo(Group.Avoid,Avoid.GetClampedToMaxSize(650),Dt,1.5f);
+		Group.Avoid=FMath::VInterpTo(Group.Avoid,Avoid.GetClampedToMaxSize(900),Dt,2.8f);
 		Target+=Group.Avoid;
 		float Ground=static_cast<float>(Group.Center.Z)-Group.Altitude;
 		if (FloorHeight(Target,Ground) && Ground < -300 && Ground > -7500)
@@ -409,17 +410,62 @@ void AShelfLife::Simulate(float Dt, const FVector& Observer, bool bSubmerged)
 		}
 		if (Ground>-300 || Ground<-7500) Ground=static_cast<float>(Group.Center.Z)-Group.Altitude;
 		const FRotator Swim=Tangent.Rotation();
+		// Hard hull exclusion bubble around Cockpit 07 v2 (1.4 m hull radius + fish length margin).
+		const double HullClearanceCm = 285.0 + static_cast<double>(C.LengthMax) * 0.65;
+		const double DeflectOuterCm = HullClearanceCm + 170.0;
 		for (const FFish& Fish : Group.Fish)
 		{
 			const float Wiggle=FMath::Sin(SimTime*(Group.Species>=6?3.5f:6.2f)+Fish.Phase);
 			FVector P=Group.Center+Swim.RotateVector(Fish.Offset+FVector(0,Wiggle*C.LengthMax*.075f,FMath::Sin(SimTime+Fish.Phase)*15));
+			FRotator Rot=Swim;
+			if (bSubmerged)
+			{
+				const FVector FromSub = P - Observer;
+				const double SubDist = FromSub.Size();
+				if (SubDist < DeflectOuterCm)
+				{
+					FVector EscapeDir = (SubDist > 1.0) ? (FromSub / SubDist) : FVector(FMath::Cos(Fish.Phase), FMath::Sin(Fish.Phase), 0.15);
+					// Prefer parting sideways/upward around the viewport instead of diving into the seabed.
+					EscapeDir.Z = FMath::Max(EscapeDir.Z, -0.25);
+					EscapeDir.Normalize();
+					if (SubDist < HullClearanceCm)
+					{
+						P = Observer + EscapeDir * HullClearanceCm;
+					}
+					else
+					{
+						const double AlphaPush = 1.0 - (SubDist - HullClearanceCm) / (DeflectOuterCm - HullClearanceCm);
+						P += EscapeDir * (AlphaPush * AlphaPush * 110.0);
+					}
+					// Turn displaced fish smoothly along a tangent around the hull.
+					const FVector SteerDir = (Tangent.GetSafeNormal() + EscapeDir * 1.15).GetSafeNormal();
+					if (!SteerDir.IsNearlyZero())
+					{
+						Rot = SteerDir.Rotation();
+					}
+				}
+			}
 			float LocalGround=Ground;
 			// Near-bottom species sample per individual; open-water schools
 			// have generous altitude and share their center sample.
 			if (Group.Species>=2 && Group.Species<=5) FloorHeight(P,LocalGround);
 			if (LocalGround > -220) { P=Group.Center; LocalGround=static_cast<float>(Group.Center.Z)-Group.Altitude; }
 			P.Z=FMath::Clamp(P.Z,FMath::Min(static_cast<double>(LocalGround+45.0f),-170.0),-170.0);
-			FRotator Rot=Swim;
+			// Re-verify hard horizontal clearance after Z clamping so floor clamp never pushes fish back inside cabin.
+			if (bSubmerged)
+			{
+				const FVector FromSubAfter = P - Observer;
+				if (FromSubAfter.SizeSquared() < HullClearanceCm * HullClearanceCm)
+				{
+					FVector FlatDir(FromSubAfter.X, FromSubAfter.Y, 0.0);
+					if (!FlatDir.Normalize())
+					{
+						FlatDir = FVector(FMath::Cos(Fish.Phase), FMath::Sin(Fish.Phase), 0.0);
+					}
+					P.X = Observer.X + FlatDir.X * HullClearanceCm;
+					P.Y = Observer.Y + FlatDir.Y * HullClearanceCm;
+				}
+			}
 			Rot.Yaw+=MeshYawOffsets[Group.Species]+Wiggle*1.5f;
 			Rot.Roll=Wiggle*1.0f;
 			BatchTransforms[Group.Species][WriteIndex[Group.Species]++]=FTransform(Rot,P,FVector(Fish.Scale));
@@ -427,16 +473,37 @@ void AShelfLife::Simulate(float Dt, const FVector& Observer, bool bSubmerged)
 	}
 	}
 
-void AShelfLife::RenderFish(float Alpha)
+void AShelfLife::RenderFish(float Alpha, const FVector& Observer, bool bAvoidSub)
 {
 	// Terrain and school AI run at 10 Hz. Interpolate positions and rotations
-	// every rendered frame instead of presenting discrete simulation steps.
+	// every rendered frame instead of presenting discrete simulation steps,
+	// and enforce per-frame hull exclusion so fast submarine motion can never
+	// clip fish through the cockpit glass between simulation steps.
 	for (int32 S=0; S<SpeciesCount; ++S)
 	{
 		if (!Batches[S] || BatchTransforms[S].IsEmpty()) continue;
 		auto& Display=DisplayTransforms[S];
+		const double MinHullDist = 285.0 + static_cast<double>(Species[S].LengthMax) * 0.65;
+		const double MinHullDistSq = MinHullDist * MinHullDist;
 		for (int32 I=0;I<Display.Num();++I)
+		{
 			Display[I].Blend(PreviousTransforms[S][I],BatchTransforms[S][I],Alpha);
+			if (bAvoidSub)
+			{
+				FVector Pos = Display[I].GetLocation();
+				const FVector FromSub = Pos - Observer;
+				const double DistSq = FromSub.SizeSquared();
+				if (DistSq < MinHullDistSq)
+				{
+					FVector OutDir = (DistSq > 1.0) ? (FromSub / FMath::Sqrt(DistSq)) : FVector(1.0, 0.0, 0.1);
+					OutDir.Z = FMath::Max(OutDir.Z, -0.2);
+					OutDir.Normalize();
+					Pos = Observer + OutDir * MinHullDist;
+					Pos.Z = FMath::Min(Pos.Z, -170.0);
+					Display[I].SetLocation(Pos);
+				}
+			}
+		}
 		Batches[S]->BatchUpdateInstancesTransforms(0,Display,true,true,false);
 	}
 }
@@ -501,5 +568,5 @@ void AShelfLife::Tick(float DeltaSeconds)
 		Simulate(Dt,Observer,true);
 		UpdateMarineSnow(Observer,true);
 	}
-	RenderFish(FMath::Clamp(Accumulator/Step,0.0f,1.0f));
+	RenderFish(FMath::Clamp(Accumulator/Step,0.0f,1.0f), Observer, true);
 }

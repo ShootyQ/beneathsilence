@@ -335,7 +335,7 @@ void AResearchShip::LaunchSubmarine()
 	const FVector SternDropXY = GetActorLocation() - ForwardXY * 2300.0f;
 	const FOceanWaveSampler::FSampleResult WaveSample = FOceanWaveSampler::SampleSurfaceHeight(World, SternDropXY, OceanParams);
 	const FVector StartLocation(SternDropXY.X, SternDropXY.Y, WaveSample.SurfaceZ + 420.0f);
-	const FVector WaterTargetLocation(SternDropXY.X, SternDropXY.Y, WaveSample.SurfaceZ + 55.0f);
+	const FVector WaterTargetLocation(SternDropXY.X, SternDropXY.Y, WaveSample.SurfaceZ + 118.0f);
 
 	// Sub faces away from stern so pilot looks out over open ocean (and can turn back to see R/V Savvy!)
 	const FRotator LaunchYaw(0.0f, FRotator::NormalizeAxis(FlatYaw.Yaw + 180.0f), 0.0f);
