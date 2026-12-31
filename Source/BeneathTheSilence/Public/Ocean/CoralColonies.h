@@ -6,6 +6,8 @@
 class UStaticMesh;
 class UHierarchicalInstancedStaticMeshComponent;
 class USceneComponent;
+class UMaterialInterface;
+class UMaterialInstanceDynamic;
 
 UCLASS()
 class BENEATHTHESILENCE_API ACoralColonies : public AActor
@@ -13,6 +15,11 @@ class BENEATHTHESILENCE_API ACoralColonies : public AActor
 	GENERATED_BODY()
 public:
 	ACoralColonies();
+	virtual void Tick(float DeltaSeconds) override;
+
+	// Optional animated material overrides indexed like CoralMeshes.
+	UPROPERTY(EditAnywhere, Category="Coral")
+	TArray<TObjectPtr<UMaterialInterface>> SwayMaterials;
 
 	UPROPERTY(EditAnywhere, Category="Coral")
 	TArray<TObjectPtr<UStaticMesh>> CoralMeshes;
@@ -30,6 +37,9 @@ protected:
 	virtual void BeginPlay() override;
 
 private:
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UMaterialInstanceDynamic>> SwayMIDs;
+	float LastSway = -1.f;
 	UPROPERTY(VisibleAnywhere)
 	TObjectPtr<USceneComponent> SceneRoot;
 	UPROPERTY(Transient)

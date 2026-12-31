@@ -38,6 +38,9 @@ public:
 	UPROPERTY(EditAnywhere, Category="Shelf Life", meta=(ClampMin="0.0", ClampMax="0.42"))
 	float RayStrength = 0.34f;
 
+	UPROPERTY(EditAnywhere, Category="Shelf Life")
+	TObjectPtr<UMaterialInterface> PlanktonMaterial;
+
 protected:
 	virtual void BeginPlay() override;
 
@@ -86,6 +89,15 @@ private:
 	TArray<TArray<FTransform>> PreviousTransforms;
 	TArray<TArray<FTransform>> DisplayTransforms;
 	TArray<float> MeshYawOffsets;
+	struct FBeamVolume
+	{
+		FVector Top, Axis;
+		double Length, Radius;
+	};
+	TArray<FBeamVolume> BeamVolumes;
+	TArray<FTransform> DriftTransforms;
+	double DriftSeconds = 0.;
+	float BeamIllumination = 0.f;
 	float SimTime = 0.0f;
 	float Accumulator = 0.0f;
 

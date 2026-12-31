@@ -6,10 +6,14 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/TargetPoint.h"
 #include "EngineUtils.h"
+#include "HAL/IConsoleManager.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Math/RotationMatrix.h"
 
 namespace
 {
+	TAutoConsoleVariable<float> CVarCoralSway(TEXT("bts.CoralSway"),1.f,
+		TEXT("Tip movement multiplier for soft reef species, 0 to 2."));
 	const float SpeciesSizeCm[] = {205,125,142,174,132,185,140,118,133,136,75,31,70};
 	constexpr int32 SpeciesCount = UE_ARRAY_COUNT(SpeciesSizeCm);
 	constexpr int32 TexturedCount = 10;
@@ -31,7 +35,8 @@ namespace
 
 ACoralColonies::ACoralColonies()
 {
-	PrimaryActorTick.bCanEverTick = false;
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.TickInterval = .25f; // Only poll the console setting. Motion runs on GPU.
 	SceneRoot = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 	SetRootComponent(SceneRoot);
 }
@@ -236,9 +241,29 @@ void ACoralColonies::BeginPlay()
 		Batch->SetCastShadow(false);
 		Batch->SetLightingChannels(true,false,true);
 		Batch->SetCullDistances(FMath::RoundToInt(CullDistanceCm*.65f),CullDistanceCm);
+		if (SwayMaterials.IsValidIndex(S) && SwayMaterials[S])
+		{
+			if (UMaterialInstanceDynamic* Sway=Batch->CreateDynamicMaterialInstance(0,SwayMaterials[S].Get()))
+			{
+				SwayMIDs.Add(Sway);
+				Batch->SetBoundsScale(1.25f);
+			}
+		}
 		Batch->RegisterComponent();
 		Batch->AddInstances(Transforms[S],false,true,false);
 		Batches[S]=Batch;
 	}
+	SetActorTickEnabled(!SwayMIDs.IsEmpty());
+	UE_LOG(LogTemp,Display,TEXT("BTS587: %d swaying species batches"),SwayMIDs.Num());
 	UE_LOG(LogTemp,Display,TEXT("Coral: %d colonies/details (%d on rock faces), %d populated patches, budget %d."),Total,RockTotal,PatchCount,Budget);
+}
+
+void ACoralColonies::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	const float Gain=FMath::Clamp(CVarCoralSway.GetValueOnGameThread(),0.f,2.f);
+	if (Gain==LastSway) return;
+	LastSway=Gain;
+	for (const auto& MID:SwayMIDs)
+		if (MID) MID->SetScalarParameterValue(TEXT("SwayGain"),Gain);
 }

@@ -22,6 +22,9 @@
 
 namespace
 {
+	constexpr int32 DriftCount=7*7*7;
+	TAutoConsoleVariable<float> CVarPlankton(TEXT("bts.Plankton"),1.f,
+		TEXT("Suspended particle visibility, 0 off, 1 normal, 2 stronger."));
 	TAutoConsoleVariable<float> CVarFishFill(TEXT("bts.FishFill"),.32f,
 		TEXT("Daylight bounce from reef fish albedo. 0 disables, .065 legacy, .32 default."));
 
@@ -260,6 +263,7 @@ void AShelfLife::UpdateRayField(const FVector& Observer, const FVector2D& Slope)
 	LastRaySlope=Slope;
 	TArray<FTransform> Cards;
 	Cards.SetNum(98);
+	BeamVolumes.Reset(49);
 	const FCollisionQueryParams Params(SCENE_QUERY_STAT(SunShaft),true);
 	const FVector Travel(Slope.X,Slope.Y,-1.0);
 	const FVector Axis=Travel.GetSafeNormal();
@@ -299,6 +303,7 @@ void AShelfLife::UpdateRayField(const FVector& Observer, const FVector2D& Slope)
 			const bool Wet=(!FloorHeight(Top,Ground) || Ground<Top.Z) && Bottom.Z<-240;
 			const double Length=FVector::Dist(Top,Bottom);
 			const float Width=Rng.FRandRange(240,540);
+			if (Wet && Length>1.) BeamVolumes.Add(FBeamVolume{Top,Axis,Length,Width*.46});
 			// Stable slots keep per-instance animation phases fixed across cell crossings.
 			const int32 Slot=2*((Cell.X%7+7)%7+7*((Cell.Y%7+7)%7));
 			for (int32 Side=0;Side<2;++Side)
@@ -314,7 +319,9 @@ void AShelfLife::UpdateRayField(const FVector& Observer, const FVector2D& Slope)
 void AShelfLife::BuildMarineSnow()
 {
 	UStaticMesh* Sphere=LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Sphere.Sphere"));
-	UMaterialInterface* Material=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Assets/ShelfLife/Lighting/M_MarineSnow.M_MarineSnow"));
+	UMaterialInterface* Material=PlanktonMaterial.Get();
+	if (!Material) Material=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Assets/ShelfLife/Lighting/M_MarineSnow.M_MarineSnow"));
+	UE_LOG(LogTemp,Display,TEXT("BTS587: Drift material %s"),*GetNameSafe(Material));
 	if (!Sphere || !Material) return;
 	MarineSnow=NewObject<UInstancedStaticMeshComponent>(this);
 	AddInstanceComponent(MarineSnow);
@@ -326,8 +333,10 @@ void AShelfLife::BuildMarineSnow()
 	MarineSnow->SetGenerateOverlapEvents(false);
 	MarineSnow->SetCastShadow(false);
 	MarineSnow->SetCanEverAffectNavigation(false);
+	MarineSnow->SetNumCustomDataFloats(1);
 	MarineSnow->RegisterComponent();
-	for (int32 I=0;I<125;++I)
+	DriftTransforms.SetNum(DriftCount);
+	for (int32 I=0;I<DriftCount;++I)
 		MarineSnow->AddInstance(FTransform(FQuat::Identity,FVector::ZeroVector,FVector::ZeroVector),true);
 	MarineSnow->SetVisibility(false);
 }
@@ -335,30 +344,52 @@ void AShelfLife::BuildMarineSnow()
 void AShelfLife::UpdateMarineSnow(const FVector& Observer, bool bSubmerged)
 {
 	if (!MarineSnow) return;
-	MarineSnow->SetVisibility(bSubmerged);
-	if (!bSubmerged) return;
-	// Stable world-space particles, not a dirty-window overlay. Cells enter
-	// beyond the near view, so drifting points do not follow the cockpit.
-	constexpr double CellSize=450.0;
-	const FVector Drift(11.0*SimTime,5.0*SimTime,-2.8*SimTime);
+	const float Gain=FMath::Clamp(CVarPlankton.GetValueOnGameThread(),0.f,2.f);
+	const bool Visible=bSubmerged && Gain>0.f;
+	MarineSnow->SetVisibility(Visible);
+	if (!Visible) return;
+
+	// Seven cells per axis. Wrap the ID, not the position, so an observer
+	// crossing a boundary only recycles particles outside the visible sphere.
+	constexpr double CellSize=400.;
+	const FVector Drift(11.*DriftSeconds,5.*DriftSeconds,-2.8*DriftSeconds);
 	const FVector Grid=(Observer-Drift)/CellSize;
 	const FIntVector Center(FMath::FloorToInt(Grid.X),FMath::FloorToInt(Grid.Y),FMath::FloorToInt(Grid.Z));
-	TArray<FTransform> Points;
-	Points.Reserve(125);
-	for (int32 X=-2;X<=2;++X)
-		for (int32 Y=-2;Y<=2;++Y)
-			for (int32 Z=-2;Z<=2;++Z)
+	auto Wrap=[](int32 V){ return (V%7+7)%7; };
+	for (int32 X=-3;X<=3;++X)
+		for (int32 Y=-3;Y<=3;++Y)
+			for (int32 Z=-3;Z<=3;++Z)
 			{
 				const FIntVector Cell=Center+FIntVector(X,Y,Z);
+				const int32 Slot=Wrap(Cell.X)+7*(Wrap(Cell.Y)+7*Wrap(Cell.Z));
 				FRandomStream Rng(static_cast<int32>(GetTypeHash(Cell)));
-				const FVector P=(FVector(Cell.X,Cell.Y,Cell.Z)+FVector(Rng.FRand(),Rng.FRand(),Rng.FRand()))*CellSize+Drift;
-				const double Dist=FVector::Dist(P,Observer);
-				const float Fade=FMath::SmoothStep(300.0f,460.0f,static_cast<float>(Dist))*
-					(1.0f-FMath::SmoothStep(850.0f,1100.0f,static_cast<float>(Dist)));
-				const float Size=P.Z<-160 ? Rng.FRandRange(.006f,.022f)*Fade : 0.0f;
-				Points.Add(FTransform(FQuat::Identity,P,FVector(Size)));
+				const double Phase=Rng.FRand()*TWO_PI;
+				const FVector Eddy(17.*FMath::Sin(.61*DriftSeconds+Phase),
+					12.*FMath::Cos(.42*DriftSeconds+Phase),8.*FMath::Sin(.77*DriftSeconds+Phase));
+				const FVector P=(FVector(Cell.X,Cell.Y,Cell.Z)+FVector(Rng.FRand(),Rng.FRand(),Rng.FRand()))*CellSize+Drift+Eddy;
+				const float Dist=static_cast<float>(FVector::Dist(P,Observer));
+				const float Fade=FMath::SmoothStep(310.f,480.f,Dist)*(1.f-FMath::SmoothStep(870.f,1150.f,Dist))*
+					FMath::SmoothStep(130.f,220.f,static_cast<float>(-P.Z));
+				float CatchLight=0.f;
+				if (Fade>0.f && BeamIllumination>0.f)
+				{
+					for (const FBeamVolume& Beam:BeamVolumes)
+					{
+						const FVector D=P-Beam.Top;
+						const double Along=FVector::DotProduct(D,Beam.Axis);
+						if (Along<=0. || Along>=Beam.Length) continue;
+						const double R2=(D-Beam.Axis*Along).SizeSquared()/(Beam.Radius*Beam.Radius);
+						if (R2>=1.) continue;
+						const double Edge=FMath::SmoothStep(0.,80.,FMath::Min(Along,Beam.Length-Along));
+						CatchLight=FMath::Max(CatchLight,static_cast<float>(Edge*(1.-R2)*(1.-R2)));
+					}
+				}
+				const float Shine=CatchLight*BeamIllumination;
+				const float Size=Rng.FRandRange(.008f,.021f)*Fade*FMath::Sqrt(Gain)*(1.f+.42f*Shine);
+				DriftTransforms[Slot]=FTransform(FQuat::Identity,P,FVector(Size));
+				MarineSnow->SetCustomDataValue(Slot,0,Shine*Gain,false);
 			}
-	MarineSnow->BatchUpdateInstancesTransforms(0,Points,true,true,true);
+	MarineSnow->BatchUpdateInstancesTransforms(0,DriftTransforms,true,true,true);
 }
 
 void AShelfLife::Simulate(float Dt, const FVector& Observer, bool bSubmerged)
@@ -517,6 +548,7 @@ void AShelfLife::UpdateLight(float Daylight, float Depth, bool bSubmerged)
 	static IConsoleVariable* SunDetail=IConsoleManager::Get().FindConsoleVariable(TEXT("bts.SunDetail"));
 	const float Gain=SunDetail?FMath::Clamp(SunDetail->GetFloat(),0.0f,2.0f):1.0f;
 	const float Strength=FMath::Clamp(RayStrength,0.0f,0.42f)*Daylight*Fade*Immersion*Gain;
+	BeamIllumination=(RayMID && bSubmerged && Strength>.002f) ? FMath::Clamp(Strength/.34f,0.f,1.4f) : 0.f;
 	if (RayMID)
 	{
 		RayMID->SetScalarParameterValue(TEXT("RayStrength"),Strength);
@@ -566,7 +598,8 @@ void AShelfLife::Tick(float DeltaSeconds)
 		const float Dt=Accumulator;
 		Accumulator=0;
 		Simulate(Dt,Observer,true);
-		UpdateMarineSnow(Observer,true);
 	}
+	DriftSeconds+=DeltaSeconds;
+	UpdateMarineSnow(Observer,true);
 	RenderFish(FMath::Clamp(Accumulator/Step,0.0f,1.0f), Observer, true);
 }
