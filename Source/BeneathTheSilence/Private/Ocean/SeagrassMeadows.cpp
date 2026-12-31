@@ -152,8 +152,8 @@ void ASeagrassMeadows::BeginPlay()
 
 	const float ShallowZ = FMath::Max(MinDepthCm, MaxDepthCm);
 	const float DeepZ = FMath::Min(MinDepthCm, MaxDepthCm);
-	const int32 Budget = FMath::Clamp(MaxInstances, 100, 16000);
-	const float Density = FMath::Clamp(MeadowDensity, 0.25f, 2.5f);
+	const int32 Budget = FMath::Clamp(MaxInstances, 100, 20000);
+	const float Density = FMath::Clamp(MeadowDensity, 0.25f, 3.5f);
 
 	FRandomStream Rng(842917);
 	TMap<FIntPoint, TArray<FTuftPoint>> Occupied;
@@ -222,12 +222,14 @@ void ASeagrassMeadows::BeginPlay()
 			: 95.f;
 		// Slightly taller in deeper calm sand, shorter right near the surge shallows.
 		const float DepthFactor = FMath::Lerp(0.86f, 1.16f, FMath::Clamp((-SandZ - 250.f) / 1400.f, 0.f, 1.f));
-		const float TargetHeight = BaseHeight * DepthFactor * Rng.FRandRange(0.76f, 1.28f);
+		// Organic size spread from small accent clumps (0.72x) up to dramatic 2x tall stands (2.05x).
+		const float SizeSpread = FMath::Lerp(0.72f, 2.05f, FMath::Pow(Rng.FRand(), 1.25f));
+		const float TargetHeight = BaseHeight * DepthFactor * SizeSpread;
 		const double UniformScale = static_cast<double>(TargetHeight) / MeshHeight;
-		const double ScaleXY = UniformScale * Rng.FRandRange(0.88f, 1.14f);
-		const double ScaleZ = UniformScale * Rng.FRandRange(0.90f, 1.12f);
+		const double ScaleXY = UniformScale * Rng.FRandRange(0.86f, 1.16f);
+		const double ScaleZ = UniformScale * Rng.FRandRange(0.88f, 1.14f);
 
-		const float Radius = FMath::Clamp(static_cast<float>(FMath::Max(Size.X, Size.Y) * ScaleXY * 0.34), 24.f, 64.f);
+		const float Radius = FMath::Clamp(static_cast<float>(FMath::Max(Size.X, Size.Y) * ScaleXY * 0.30), 22.f, 82.f);
 		const FIntPoint Key = GridCell(P);
 		const FVector2D P2(P.X, P.Y);
 		for (int32 dx = -1; dx <= 1; ++dx)
@@ -284,7 +286,7 @@ void ASeagrassMeadows::BeginPlay()
 		{
 			break;
 		}
-		const int32 PatchesPerHabitat = FMath::Clamp(FMath::RoundToInt(8.f * Density), 3, 14);
+		const int32 PatchesPerHabitat = FMath::Clamp(FMath::RoundToInt(8.f * Density), 3, 20);
 		for (int32 Patch = 0; Patch < PatchesPerHabitat && Total < HabitatBudget; ++Patch)
 		{
 			const float Theta = Rng.FRandRange(0.f, static_cast<float>(TWO_PI));
@@ -304,7 +306,7 @@ void ASeagrassMeadows::BeginPlay()
 				? (Roll < 0.50f ? ValidSpecies[0] : (Roll < 0.78f ? ValidSpecies[2] : ValidSpecies[1]))
 				: ValidSpecies[Rng.RandRange(0, ValidSpecies.Num() - 1)];
 
-			const int32 Target = FMath::Clamp(FMath::RoundToInt(24.f * Density), 8, 52);
+			const int32 Target = FMath::Clamp(FMath::RoundToInt(24.f * Density), 8, 72);
 			int32 Made = 0;
 			for (int32 Try = 0; Try < Target * 4 && Made < Target && Total < HabitatBudget; ++Try)
 			{
@@ -364,7 +366,7 @@ void ASeagrassMeadows::BeginPlay()
 		// Prioritize rocks near the starter reefs, tapering gently further out.
 		const double DistFromOrigin = Center.Size2D();
 		const float DistWeight = FMath::Lerp(1.35f, 0.45f, FMath::Clamp(static_cast<float>(DistFromOrigin / 32000.0), 0.f, 1.f));
-		const int32 Target = FMath::Clamp(FMath::RoundToInt(22.f * Density * DistWeight), 6, 48);
+		const int32 Target = FMath::Clamp(FMath::RoundToInt(22.f * Density * DistWeight), 6, 72);
 
 		const float Roll = Rng.FRand();
 		const int32 Dominant = (ValidSpecies.Num() >= 3)
@@ -418,7 +420,7 @@ void ASeagrassMeadows::BeginPlay()
 		Batch->SetCastShadow(false);
 		Batch->SetLightingChannels(true, false, true);
 		Batch->SetCullDistances(FMath::RoundToInt(CullDistanceCm * 0.65f), CullDistanceCm);
-		Batch->SetBoundsScale(1.35f);
+		Batch->SetBoundsScale(1.5f);
 		Batch->RegisterComponent();
 
 		UMaterialInterface* MatToUse = (SwayMaterials.IsValidIndex(S) && SwayMaterials[S])

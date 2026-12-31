@@ -26,11 +26,11 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Seagrass")
 	TArray<TObjectPtr<UMaterialInterface>> SwayMaterials;
 
-	UPROPERTY(EditAnywhere, Category = "Seagrass", meta = (ClampMin = "100", ClampMax = "16000"))
-	int32 MaxInstances = 4500;
+	UPROPERTY(EditAnywhere, Category = "Seagrass", meta = (ClampMin = "100", ClampMax = "20000"))
+	int32 MaxInstances = 6750;
 
-	UPROPERTY(EditAnywhere, Category = "Seagrass", meta = (ClampMin = "0.25", ClampMax = "2.5"))
-	float MeadowDensity = 1.15f;
+	UPROPERTY(EditAnywhere, Category = "Seagrass", meta = (ClampMin = "0.25", ClampMax = "3.5"))
+	float MeadowDensity = 1.72f;
 
 	UPROPERTY(EditAnywhere, Category = "Seagrass", meta = (ClampMin = "2000", ClampMax = "28000"))
 	int32 CullDistanceCm = 14000;
