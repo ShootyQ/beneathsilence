@@ -133,267 +133,280 @@ void SOceanControlPanel::Construct(const FArguments& InArgs)
 						]
 					]
 
-					// Collapsible Panel Body
+					// Collapsible Panel Body (scrollable so controls never clip off smaller PIE viewports)
 					+ SVerticalBox::Slot()
 					.AutoHeight()
 					[
-						SNew(SVerticalBox)
+						SNew(SBox)
+						.MaxDesiredHeight(560.0f)
 						.Visibility(this, &SOceanControlPanel::GetBodyVisibility)
-
-						// === SEA STATE / WAVE PICKER ===
-						+ SVerticalBox::Slot().AutoHeight()
 						[
-							MakeSectionHeader(TEXT("SEA STATE  [Keys 1 - 6]"))
-						]
-
-						+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
-						[
-							SNew(SHorizontalBox)
-							+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f)
-							[ MakeSeaStateButton(TEXT("1 Calm"), EOceanSeaState::GlassyCalm) ]
-							+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f)
-							[ MakeSeaStateButton(TEXT("2 Breeze"), EOceanSeaState::GentleBreeze) ]
-							+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f)
-							[ MakeSeaStateButton(TEXT("3 Open"), EOceanSeaState::OpenOcean) ]
-						]
-
-						+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f, 0.0f, 6.0f)
-						[
-							SNew(SHorizontalBox)
-							+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f)
-							[ MakeSeaStateButton(TEXT("4 Rough"), EOceanSeaState::RoughSeas) ]
-							+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f)
-							[ MakeSeaStateButton(TEXT("5 Gale"), EOceanSeaState::AtlanticGale) ]
-							+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f)
-							[ MakeSeaStateButton(TEXT("6 Storm"), EOceanSeaState::RogueStorm) ]
-						]
-
-						+ SVerticalBox::Slot().AutoHeight()
-						[
-							MakeSliderRow(
-								TEXT("Wave Height Scale"),
-								TAttribute<FText>::CreateLambda([this]()
-								{
-									const AResearchShip* Ship = GetShip();
-									if (!Ship) return FText::FromString(TEXT("--"));
-									return FText::FromString(FString::Printf(TEXT("%.2fx (~%.1fm)"), Ship->GetWaveHeightScale(), Ship->GetEstimatedWaveHeightMeters()));
-								}),
-								0.20f, 2.50f,
-								TAttribute<float>::CreateLambda([this]()
-								{
-									const AResearchShip* Ship = GetShip();
-									return Ship ? Ship->GetWaveHeightScale() : 1.0f;
-								}),
-								[this](float V)
-								{
-									if (AResearchShip* Ship = GetShip()) Ship->SetWaveHeightScale(V);
-								})
-						]
-
-						+ SVerticalBox::Slot().AutoHeight()
-						[
-							MakeSliderRow(
-								TEXT("Swell / Wind Angle"),
-								TAttribute<FText>::CreateLambda([this]()
-								{
-									const AResearchShip* Ship = GetShip();
-									return FText::FromString(Ship ? FString::Printf(TEXT("%03d deg"), FMath::RoundToInt(Ship->GetWindDirectionDeg()) % 360) : TEXT("--"));
-								}),
-								0.0f, 360.0f,
-								TAttribute<float>::CreateLambda([this]()
-								{
-									const AResearchShip* Ship = GetShip();
-									return Ship ? Ship->GetWindDirectionDeg() : 35.0f;
-								}),
-								[this](float V)
-								{
-									if (AResearchShip* Ship = GetShip()) Ship->SetWindDirectionDeg(V);
-								})
-						]
-
-						// === ATMOSPHERE / WEATHER ===
-						+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 8.0f, 0.0f, 0.0f)
-						[
-							MakeSectionHeader(TEXT("WEATHER & LIGHTING  [Key T]"))
-						]
-
-						+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
-						[
-							SNew(SHorizontalBox)
-							+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f)
-							[ MakeMoodButton(TEXT("Morning"), EOceanMoodPreset::GoldenMorning) ]
-							+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f)
-							[ MakeMoodButton(TEXT("Noon"), EOceanMoodPreset::TropicalNoon) ]
-							+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f)
-							[ MakeMoodButton(TEXT("Sunset"), EOceanMoodPreset::DramaticSunset) ]
-						]
-
-						+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f, 0.0f, 6.0f)
-						[
-							SNew(SHorizontalBox)
-							+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f)
-							[ MakeMoodButton(TEXT("Storm Fog"), EOceanMoodPreset::HeavyStormFog) ]
-							+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f)
-							[ MakeMoodButton(TEXT("Night"), EOceanMoodPreset::MoonlitNight) ]
-						]
-
-						+ SVerticalBox::Slot().AutoHeight()
-						[
-							MakeSliderRow(
-								TEXT("Sea Fog Thickness"),
-								TAttribute<FText>::CreateLambda([this]()
-								{
-									const AResearchShip* Ship = GetShip();
-									return FText::FromString(Ship ? FString::Printf(TEXT("%.3f"), Ship->GetFogDensity()) : TEXT("--"));
-								}),
-								0.0005f, 0.065f,
-								TAttribute<float>::CreateLambda([this]()
-								{
-									const AResearchShip* Ship = GetShip();
-									return Ship ? Ship->GetFogDensity() : 0.007f;
-								}),
-								[this](float V)
-								{
-									if (AResearchShip* Ship = GetShip()) Ship->SetFogDensity(V);
-								})
-						]
-
-						+ SVerticalBox::Slot().AutoHeight()
-						[
-							MakeSliderRow(
-								TEXT("Sun Elevation"),
-								TAttribute<FText>::CreateLambda([this]()
-								{
-									const AResearchShip* Ship = GetShip();
-									return FText::FromString(Ship ? FString::Printf(TEXT("%.0f deg"), Ship->GetSunElevationDeg()) : TEXT("--"));
-								}),
-								2.0f, 80.0f,
-								TAttribute<float>::CreateLambda([this]()
-								{
-									const AResearchShip* Ship = GetShip();
-									return Ship ? Ship->GetSunElevationDeg() : 22.0f;
-								}),
-								[this](float V)
-								{
-									if (AResearchShip* Ship = GetShip()) Ship->SetSunElevationDeg(V);
-								})
-						]
-
-						// === VESSEL WEIGHT & HYDRODYNAMICS ===
-						+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 8.0f, 0.0f, 0.0f)
-						[
-							MakeSectionHeader(TEXT("VESSEL PHYSICS & WEIGHT"))
-						]
-
-						+ SVerticalBox::Slot().AutoHeight()
-						[
-							MakeSliderRow(
-								TEXT("Displacement Mass"),
-								TAttribute<FText>::CreateLambda([this]()
-								{
-									const AResearchShip* Ship = GetShip();
-									return FText::FromString(Ship ? FString::Printf(TEXT("%.0f t"), Ship->GetVesselMassTonnes()) : TEXT("--"));
-								}),
-								120.0f, 950.0f,
-								TAttribute<float>::CreateLambda([this]()
-								{
-									const AResearchShip* Ship = GetShip();
-									return Ship ? Ship->GetVesselMassTonnes() : 380.0f;
-								}),
-								[this](float V)
-								{
-									if (AResearchShip* Ship = GetShip()) Ship->SetVesselMassTonnes(V);
-								})
-						]
-
-						+ SVerticalBox::Slot().AutoHeight()
-						[
-							MakeSliderRow(
-								TEXT("Keel Ballast Stability"),
-								TAttribute<FText>::CreateLambda([this]()
-								{
-									const AResearchShip* Ship = GetShip();
-									return FText::FromString(Ship ? FString::Printf(TEXT("%.2fx"), Ship->GetKeelStability()) : TEXT("--"));
-								}),
-								0.40f, 2.20f,
-								TAttribute<float>::CreateLambda([this]()
-								{
-									const AResearchShip* Ship = GetShip();
-									return Ship ? Ship->GetKeelStability() : 1.0f;
-								}),
-								[this](float V)
-								{
-									if (AResearchShip* Ship = GetShip()) Ship->SetKeelStability(V);
-								})
-						]
-
-						+ SVerticalBox::Slot().AutoHeight()
-						[
-							MakeSliderRow(
-								TEXT("Hull Waterline Trim"),
-								TAttribute<FText>::CreateLambda([this]()
-								{
-									const AResearchShip* Ship = GetShip();
-									return FText::FromString(Ship ? FString::Printf(TEXT("%+.0f cm"), Ship->GetWaterlineOffsetCm()) : TEXT("--"));
-								}),
-								-450.0f, 450.0f,
-								TAttribute<float>::CreateLambda([this]()
-								{
-									const AResearchShip* Ship = GetShip();
-									return Ship ? Ship->GetWaterlineOffsetCm() : 265.0f;
-								}),
-								[this](float V)
-								{
-									if (AResearchShip* Ship = GetShip()) Ship->SetWaterlineOffsetCm(V);
-								})
-						]
-
-						+ SVerticalBox::Slot().AutoHeight()
-						[
-							SNew(SVerticalBox)
-							.Visibility_Lambda([this]() -> EVisibility
-							{
-								return GetSubmarine() ? EVisibility::Visible : EVisibility::Collapsed;
-							})
-							+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f, 0.0f, 0.0f)
+							SNew(SScrollBox)
+							+ SScrollBox::Slot()
 							[
-								MakeSliderRow(
-									TEXT("Sub Seat Fore / Aft"),
-									TAttribute<FText>::CreateLambda([this]()
+								SNew(SVerticalBox)
+
+								// === SUBMARINE COCKPIT (shown at top whenever piloting the sub) ===
+								+ SVerticalBox::Slot().AutoHeight()
+								[
+									SNew(SVerticalBox)
+									.Visibility_Lambda([this]() -> EVisibility
 									{
-										const ASubmarinePawn* Sub = GetSubmarine();
-										return FText::FromString(Sub ? FString::Printf(TEXT("%+.0f cm"), Sub->GetSeatForeAftOffsetCm()) : TEXT("--"));
-									}),
-									-45.0f, 45.0f,
-									TAttribute<float>::CreateLambda([this]()
-									{
-										const ASubmarinePawn* Sub = GetSubmarine();
-										return Sub ? Sub->GetSeatForeAftOffsetCm() : 0.0f;
-									}),
-									[this](float V)
-									{
-										if (ASubmarinePawn* Sub = GetSubmarine()) Sub->SetSeatForeAftOffsetCm(V);
+										return GetSubmarine() ? EVisibility::Visible : EVisibility::Collapsed;
 									})
-							]
-							+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f, 0.0f, 0.0f)
-							[
-								MakeSliderRow(
-									TEXT("Shelf Daylight"),
-									TAttribute<FText>::CreateLambda([this]()
-									{
-										const ASubmarinePawn* Sub = GetSubmarine();
-										return FText::FromString(Sub ? FString::Printf(TEXT("%.1f"), Sub->GetShelfDaylightStrength()) : TEXT("--"));
-									}),
-									0.0f, 6.0f,
-									TAttribute<float>::CreateLambda([this]()
-									{
-										const ASubmarinePawn* Sub = GetSubmarine();
-										return Sub ? Sub->GetShelfDaylightStrength() : 2.5f;
-									}),
-									[this](float V)
-									{
-										if (ASubmarinePawn* Sub = GetSubmarine()) Sub->SetShelfDaylightStrength(V);
-									})
+									+ SVerticalBox::Slot().AutoHeight()
+									[
+										MakeSectionHeader(TEXT("SUBMARINE COCKPIT"))
+									]
+									+ SVerticalBox::Slot().AutoHeight()
+									[
+										MakeSliderRow(
+											TEXT("Sub Seat Fore / Aft"),
+											TAttribute<FText>::CreateLambda([this]()
+											{
+												const ASubmarinePawn* Sub = GetSubmarine();
+												return FText::FromString(Sub ? FString::Printf(TEXT("%+.0f cm"), Sub->GetSeatForeAftOffsetCm()) : TEXT("--"));
+											}),
+											-45.0f, 45.0f,
+											TAttribute<float>::CreateLambda([this]()
+											{
+												const ASubmarinePawn* Sub = GetSubmarine();
+												return Sub ? Sub->GetSeatForeAftOffsetCm() : 0.0f;
+											}),
+											[this](float V)
+											{
+												if (ASubmarinePawn* Sub = GetSubmarine()) Sub->SetSeatForeAftOffsetCm(V);
+											})
+									]
+									+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 6.0f)
+									[
+										MakeSliderRow(
+											TEXT("Shelf Daylight"),
+											TAttribute<FText>::CreateLambda([this]()
+											{
+												const ASubmarinePawn* Sub = GetSubmarine();
+												return FText::FromString(Sub ? FString::Printf(TEXT("%.1f"), Sub->GetShelfDaylightStrength()) : TEXT("--"));
+											}),
+											0.0f, 6.0f,
+											TAttribute<float>::CreateLambda([this]()
+											{
+												const ASubmarinePawn* Sub = GetSubmarine();
+												return Sub ? Sub->GetShelfDaylightStrength() : 2.5f;
+											}),
+											[this](float V)
+											{
+												if (ASubmarinePawn* Sub = GetSubmarine()) Sub->SetShelfDaylightStrength(V);
+											})
+									]
+								]
+
+								// === SEA STATE / WAVE PICKER ===
+								+ SVerticalBox::Slot().AutoHeight()
+								[
+									MakeSectionHeader(TEXT("SEA STATE  [Keys 1 - 6]"))
+								]
+
+								+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+								[
+									SNew(SHorizontalBox)
+									+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f)
+									[ MakeSeaStateButton(TEXT("1 Calm"), EOceanSeaState::GlassyCalm) ]
+									+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f)
+									[ MakeSeaStateButton(TEXT("2 Breeze"), EOceanSeaState::GentleBreeze) ]
+									+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f)
+									[ MakeSeaStateButton(TEXT("3 Open"), EOceanSeaState::OpenOcean) ]
+								]
+
+								+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f, 0.0f, 6.0f)
+								[
+									SNew(SHorizontalBox)
+									+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f)
+									[ MakeSeaStateButton(TEXT("4 Rough"), EOceanSeaState::RoughSeas) ]
+									+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f)
+									[ MakeSeaStateButton(TEXT("5 Gale"), EOceanSeaState::AtlanticGale) ]
+									+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f)
+									[ MakeSeaStateButton(TEXT("6 Storm"), EOceanSeaState::RogueStorm) ]
+								]
+
+								+ SVerticalBox::Slot().AutoHeight()
+								[
+									MakeSliderRow(
+										TEXT("Wave Height Scale"),
+										TAttribute<FText>::CreateLambda([this]()
+										{
+											const AResearchShip* Ship = GetShip();
+											if (!Ship) return FText::FromString(TEXT("--"));
+											return FText::FromString(FString::Printf(TEXT("%.2fx (~%.1fm)"), Ship->GetWaveHeightScale(), Ship->GetEstimatedWaveHeightMeters()));
+										}),
+										0.20f, 2.50f,
+										TAttribute<float>::CreateLambda([this]()
+										{
+											const AResearchShip* Ship = GetShip();
+											return Ship ? Ship->GetWaveHeightScale() : 1.0f;
+										}),
+										[this](float V)
+										{
+											if (AResearchShip* Ship = GetShip()) Ship->SetWaveHeightScale(V);
+										})
+								]
+
+								+ SVerticalBox::Slot().AutoHeight()
+								[
+									MakeSliderRow(
+										TEXT("Swell / Wind Angle"),
+										TAttribute<FText>::CreateLambda([this]()
+										{
+											const AResearchShip* Ship = GetShip();
+											return FText::FromString(Ship ? FString::Printf(TEXT("%03d deg"), FMath::RoundToInt(Ship->GetWindDirectionDeg()) % 360) : TEXT("--"));
+										}),
+										0.0f, 360.0f,
+										TAttribute<float>::CreateLambda([this]()
+										{
+											const AResearchShip* Ship = GetShip();
+											return Ship ? Ship->GetWindDirectionDeg() : 35.0f;
+										}),
+										[this](float V)
+										{
+											if (AResearchShip* Ship = GetShip()) Ship->SetWindDirectionDeg(V);
+										})
+								]
+
+								// === ATMOSPHERE / WEATHER ===
+								+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 8.0f, 0.0f, 0.0f)
+								[
+									MakeSectionHeader(TEXT("WEATHER & LIGHTING  [Key T]"))
+								]
+
+								+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+								[
+									SNew(SHorizontalBox)
+									+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f)
+									[ MakeMoodButton(TEXT("Morning"), EOceanMoodPreset::GoldenMorning) ]
+									+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f)
+									[ MakeMoodButton(TEXT("Noon"), EOceanMoodPreset::TropicalNoon) ]
+									+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f)
+									[ MakeMoodButton(TEXT("Sunset"), EOceanMoodPreset::DramaticSunset) ]
+								]
+
+								+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f, 0.0f, 6.0f)
+								[
+									SNew(SHorizontalBox)
+									+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f)
+									[ MakeMoodButton(TEXT("Storm Fog"), EOceanMoodPreset::HeavyStormFog) ]
+									+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f)
+									[ MakeMoodButton(TEXT("Night"), EOceanMoodPreset::MoonlitNight) ]
+								]
+
+								+ SVerticalBox::Slot().AutoHeight()
+								[
+									MakeSliderRow(
+										TEXT("Sea Fog Thickness"),
+										TAttribute<FText>::CreateLambda([this]()
+										{
+											const AResearchShip* Ship = GetShip();
+											return FText::FromString(Ship ? FString::Printf(TEXT("%.3f"), Ship->GetFogDensity()) : TEXT("--"));
+										}),
+										0.0005f, 0.065f,
+										TAttribute<float>::CreateLambda([this]()
+										{
+											const AResearchShip* Ship = GetShip();
+											return Ship ? Ship->GetFogDensity() : 0.007f;
+										}),
+										[this](float V)
+										{
+											if (AResearchShip* Ship = GetShip()) Ship->SetFogDensity(V);
+										})
+								]
+
+								+ SVerticalBox::Slot().AutoHeight()
+								[
+									MakeSliderRow(
+										TEXT("Sun Elevation"),
+										TAttribute<FText>::CreateLambda([this]()
+										{
+											const AResearchShip* Ship = GetShip();
+											return FText::FromString(Ship ? FString::Printf(TEXT("%.0f deg"), Ship->GetSunElevationDeg()) : TEXT("--"));
+										}),
+										2.0f, 80.0f,
+										TAttribute<float>::CreateLambda([this]()
+										{
+											const AResearchShip* Ship = GetShip();
+											return Ship ? Ship->GetSunElevationDeg() : 22.0f;
+										}),
+										[this](float V)
+										{
+											if (AResearchShip* Ship = GetShip()) Ship->SetSunElevationDeg(V);
+										})
+								]
+
+								// === VESSEL WEIGHT & HYDRODYNAMICS ===
+								+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 8.0f, 0.0f, 0.0f)
+								[
+									MakeSectionHeader(TEXT("VESSEL PHYSICS & WEIGHT"))
+								]
+
+								+ SVerticalBox::Slot().AutoHeight()
+								[
+									MakeSliderRow(
+										TEXT("Displacement Mass"),
+										TAttribute<FText>::CreateLambda([this]()
+										{
+											const AResearchShip* Ship = GetShip();
+											return FText::FromString(Ship ? FString::Printf(TEXT("%.0f t"), Ship->GetVesselMassTonnes()) : TEXT("--"));
+										}),
+										120.0f, 950.0f,
+										TAttribute<float>::CreateLambda([this]()
+										{
+											const AResearchShip* Ship = GetShip();
+											return Ship ? Ship->GetVesselMassTonnes() : 380.0f;
+										}),
+										[this](float V)
+										{
+											if (AResearchShip* Ship = GetShip()) Ship->SetVesselMassTonnes(V);
+										})
+								]
+
+								+ SVerticalBox::Slot().AutoHeight()
+								[
+									MakeSliderRow(
+										TEXT("Keel Ballast Stability"),
+										TAttribute<FText>::CreateLambda([this]()
+										{
+											const AResearchShip* Ship = GetShip();
+											return FText::FromString(Ship ? FString::Printf(TEXT("%.2fx"), Ship->GetKeelStability()) : TEXT("--"));
+										}),
+										0.40f, 2.20f,
+										TAttribute<float>::CreateLambda([this]()
+										{
+											const AResearchShip* Ship = GetShip();
+											return Ship ? Ship->GetKeelStability() : 1.0f;
+										}),
+										[this](float V)
+										{
+											if (AResearchShip* Ship = GetShip()) Ship->SetKeelStability(V);
+										})
+								]
+
+								+ SVerticalBox::Slot().AutoHeight()
+								[
+									MakeSliderRow(
+										TEXT("Hull Waterline Trim"),
+										TAttribute<FText>::CreateLambda([this]()
+										{
+											const AResearchShip* Ship = GetShip();
+											return FText::FromString(Ship ? FString::Printf(TEXT("%+.0f cm"), Ship->GetWaterlineOffsetCm()) : TEXT("--"));
+										}),
+										-450.0f, 450.0f,
+										TAttribute<float>::CreateLambda([this]()
+										{
+											const AResearchShip* Ship = GetShip();
+											return Ship ? Ship->GetWaterlineOffsetCm() : 265.0f;
+										}),
+										[this](float V)
+										{
+											if (AResearchShip* Ship = GetShip()) Ship->SetWaterlineOffsetCm(V);
+										})
+								]
 							]
 						]
 					]
