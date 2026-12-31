@@ -13,6 +13,7 @@ import archipelago_geometry as geo
 import seabed_geometry
 from setup_phase3_seabed import import_asset, MAP, TAG
 from setup_phase3_lighting import create_shelf_material
+from natural_sand import make_maps
 
 DEST="/Game/Assets/Archipelago"
 TILE_TAG="BeneathArchipelagoTile"
@@ -50,7 +51,8 @@ def install():
     if not all((sandfolder/n).exists() for n in ("shelf_sand_color.png","shelf_sand_normal.png")):
         seabed_geometry.make_sand_maps(sandfolder)
     try:
-        material=create_shelf_material(sandfolder,name="M_Archipelago_SandAndLand",archipelago=True)
+        make_maps(sandfolder)
+        material=create_shelf_material(sandfolder,name="M_Archipelago_NaturalSand",archipelago=True,natural=True)
     except Exception as exc:
         unreal.log_warning("[Archipelago] New material could not be built. Trying existing shelf material: "+str(exc))
         material=old_terrain[0].static_mesh_component.get_material(0)

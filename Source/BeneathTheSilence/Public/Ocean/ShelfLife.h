@@ -60,12 +60,15 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UInstancedStaticMeshComponent> Rays;
 	UPROPERTY(Transient)
+	TObjectPtr<UInstancedStaticMeshComponent> MarineSnow;
+	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> RayMID;
 	UPROPERTY(VisibleAnywhere)
 	TObjectPtr<UDirectionalLightComponent> FishDaylight;
 	UPROPERTY(Transient)
 	TArray<TWeakObjectPtr<UStaticMeshComponent>> Floors;
 	TArray<FVector> HabitatCenters;
+	TArray<FVector> FishReefHomes;
 	TArray<FSchool> Schools;
 	TArray<TArray<FTransform>> BatchTransforms;
 	TArray<float> MeshYawOffsets;
@@ -75,6 +78,8 @@ private:
 	bool FloorHeight(const FVector& At, float& Z) const;
 	void BuildSchools();
 	void BuildRays();
+	void BuildMarineSnow();
+	void UpdateMarineSnow(const FVector& Observer, bool bSubmerged);
 	void Simulate(float Dt, const FVector& Observer, bool bSubmerged);
 	void UpdateLight(float Daylight, float Depth, bool bSubmerged);
 };

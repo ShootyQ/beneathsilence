@@ -1,5 +1,6 @@
 #include "Ocean/ShelfLife.h"
 #include "Ocean/SeabedQuery.h"
+#include "Ocean/GeologyQuery.h"
 #include "Engine/TargetPoint.h"
 
 #include "Components/DirectionalLightComponent.h"
@@ -26,11 +27,11 @@ namespace
 	};
 	// cm and seconds, normalized against the imported mesh's measured length.
 	const FSpecies Species[] = {
-		{8, 34, 28, 36, 230, 380, 850, 1200, 500},
-		{6, 22, 22, 29, 180, 320, 750, 1050, 370},
-		{12, 5, 13, 18, 65, 130, 240, 220, 95},
-		{16, 2, 20, 26, 110, 200, 390, 520, 100},
-		{14, 2, 11, 16, 55, 85, 155, 250, 60},
+		{24, 48, 28, 42, 230, 380, 850, 1200, 550},
+		{18, 36, 22, 35, 180, 320, 750, 1050, 460},
+		{24, 6, 13, 22, 65, 130, 240, 220, 120},
+		{24, 4, 20, 30, 110, 200, 390, 520, 180},
+		{22, 3, 11, 18, 55, 85, 155, 250, 100},
 		{10, 1, 36, 46, 65, 150, 350, 380, 0},
 		{3, 1, 165, 235, 230, 490, 900, 2100, 0},
 		{4, 3, 80, 135, 160, 350, 700, 1200, 270}
@@ -99,8 +100,33 @@ void AShelfLife::BeginPlay()
 			HabitatCenters.Add(It->GetActorLocation());
 	if (HabitatCenters.IsEmpty())
 		HabitatCenters.Append(Habitats,HabitatCount);
+	BeneathGeology::FSolids Rocks;
+	BeneathGeology::Gather(GetWorld(),Rocks);
+	TArray<FVector> ReefHomes;
+	for (const auto& Weak : Rocks)
+	{
+		const UStaticMeshComponent* Rock=Weak.Get();
+		if (!Rock) continue;
+		const FBox Box=Rock->Bounds.GetBox();
+		if (Box.Max.Z<-3300 || Box.Min.Z>-300 || Box.GetSize().Size2D()<400) continue;
+		FVector Home=Box.GetCenter();
+		// Keep school homes outside solid bounds, on a reef flank.
+		const FVector Out=Home.GetSafeNormal2D();
+		Home+=Out*(Box.GetExtent().Size2D()+450);
+		float Ground=0;
+		if (FloorHeight(Home,Ground) && Ground<-450 && Ground>-4500)
+			ReefHomes.Add(Home);
+	}
+	ReefHomes.Sort([](const FVector& A,const FVector& B){return A.SizeSquared2D()<B.SizeSquared2D();});
+	for (const FVector& Home:ReefHomes)
+	{
+		if (FishReefHomes.Num()>=24) break;
+		if (!FishReefHomes.ContainsByPredicate([&](const FVector& P){return FVector::DistSquared2D(P,Home)<FMath::Square(900.0);}))
+			FishReefHomes.Add(Home);
+	}
 	BuildSchools();
 	BuildRays();
+	BuildMarineSnow();
 	Simulate(0,FVector::ZeroVector,false);
 }
 
@@ -137,7 +163,9 @@ void AShelfLife::BuildSchools()
 			FSchool School;
 			School.Species=S;
 			const int32 HomeIndex=(G*3+S*5)%HabitatCenters.Num();
-			School.Home=HabitatCenters[HomeIndex]+FVector(Rng.FRandRange(-750,750),Rng.FRandRange(-750,750),0);
+			const bool bLocal = S<6 && G<C.Groups*3/4 && !FishReefHomes.IsEmpty();
+			const int32 LocalIndex=(G+S*3)%FMath::Max(1,FishReefHomes.Num());
+			School.Home=(bLocal?FishReefHomes[LocalIndex]:HabitatCenters[HomeIndex])+FVector(Rng.FRandRange(-250,250),Rng.FRandRange(-250,250),0);
 			School.Angle=Rng.FRandRange(0,TWO_PI);
 			School.Radius=C.Radius*Rng.FRandRange(.75f,1.2f);
 			School.Speed=C.Speed*Rng.FRandRange(.8f,1.15f);
@@ -209,6 +237,56 @@ void AShelfLife::BuildRays()
 	Rays->SetVisibility(false);
 }
 
+void AShelfLife::BuildMarineSnow()
+{
+	UStaticMesh* Sphere=LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+	UMaterialInterface* Material=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Assets/ShelfLife/Lighting/M_MarineSnow.M_MarineSnow"));
+	if (!Sphere || !Material) return;
+	MarineSnow=NewObject<UInstancedStaticMeshComponent>(this);
+	AddInstanceComponent(MarineSnow);
+	MarineSnow->SetupAttachment(SceneRoot);
+	MarineSnow->SetMobility(EComponentMobility::Movable);
+	MarineSnow->SetStaticMesh(Sphere);
+	MarineSnow->SetMaterial(0,Material);
+	MarineSnow->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	MarineSnow->SetGenerateOverlapEvents(false);
+	MarineSnow->SetCastShadow(false);
+	MarineSnow->SetCanEverAffectNavigation(false);
+	MarineSnow->RegisterComponent();
+	for (int32 I=0;I<125;++I)
+		MarineSnow->AddInstance(FTransform(FQuat::Identity,FVector::ZeroVector,FVector::ZeroVector),true);
+	MarineSnow->SetVisibility(false);
+}
+
+void AShelfLife::UpdateMarineSnow(const FVector& Observer, bool bSubmerged)
+{
+	if (!MarineSnow) return;
+	MarineSnow->SetVisibility(bSubmerged);
+	if (!bSubmerged) return;
+	// Stable world-space particles, not a dirty-window overlay. Cells enter
+	// beyond the near view, so drifting points do not follow the cockpit.
+	constexpr double CellSize=450.0;
+	const FVector Drift(11.0*SimTime,5.0*SimTime,-2.8*SimTime);
+	const FVector Grid=(Observer-Drift)/CellSize;
+	const FIntVector Center(FMath::FloorToInt(Grid.X),FMath::FloorToInt(Grid.Y),FMath::FloorToInt(Grid.Z));
+	TArray<FTransform> Points;
+	Points.Reserve(125);
+	for (int32 X=-2;X<=2;++X)
+		for (int32 Y=-2;Y<=2;++Y)
+			for (int32 Z=-2;Z<=2;++Z)
+			{
+				const FIntVector Cell=Center+FIntVector(X,Y,Z);
+				FRandomStream Rng(static_cast<int32>(GetTypeHash(Cell)));
+				const FVector P=(FVector(Cell.X,Cell.Y,Cell.Z)+FVector(Rng.FRand(),Rng.FRand(),Rng.FRand()))*CellSize+Drift;
+				const double Dist=FVector::Dist(P,Observer);
+				const float Fade=FMath::SmoothStep(300.0f,460.0f,static_cast<float>(Dist))*
+					(1.0f-FMath::SmoothStep(850.0f,1100.0f,static_cast<float>(Dist)));
+				const float Size=P.Z<-160 ? Rng.FRandRange(.006f,.022f)*Fade : 0.0f;
+				Points.Add(FTransform(FQuat::Identity,P,FVector(Size)));
+			}
+	MarineSnow->BatchUpdateInstancesTransforms(0,Points,true,true,true);
+}
+
 void AShelfLife::Simulate(float Dt, const FVector& Observer, bool bSubmerged)
 {
 	SimTime+=Dt;
@@ -219,6 +297,11 @@ void AShelfLife::Simulate(float Dt, const FVector& Observer, bool bSubmerged)
 	for (FSchool& Group : Schools)
 	{
 		const FSpecies& C=Species[Group.Species];
+		if (Dt>0 && FVector::DistSquared2D(Group.Home,Observer)>FMath::Square(17000.0))
+		{
+			WriteIndex[Group.Species]+=Group.Fish.Num();
+			continue;
+		}
 		Group.Angle=FMath::Fmod(Group.Angle+Dt*Group.Speed/FMath::Max(Group.Radius,100.0f),static_cast<float>(TWO_PI));
 		const float Angle=Group.Angle;
 		const FVector Tangent(-FMath::Sin(Angle),FMath::Cos(Angle),0);
@@ -283,7 +366,7 @@ void AShelfLife::UpdateLight(float Daylight, float Depth, bool bSubmerged)
 		Rays->SetVisibility(bSubmerged && Strength>.002f);
 	}
 	if (FishDaylight)
-		FishDaylight->SetIntensity(bSubmerged ? 10.0f*Daylight*Fade*Immersion : 0.0f);
+		FishDaylight->SetIntensity(bSubmerged ? 7.0f*Daylight*Fade*Immersion : 0.0f);
 }
 
 void AShelfLife::Tick(float DeltaSeconds)
@@ -297,10 +380,12 @@ void AShelfLife::Tick(float DeltaSeconds)
 	const bool bSubmerged=Sub && Depth>.35f;
 	UpdateLight(MoodLight(Ship),Depth,bSubmerged);
 	Accumulator+=FMath::Min(DeltaSeconds,.12f);
-	if (Accumulator>=.05f)
+	if (Accumulator>=.0667f)
 	{
 		const float Dt=FMath::Min(Accumulator,.10f);
 		Accumulator=0.0f;
-		Simulate(Dt,Pawn?Pawn->GetActorLocation():FVector::ZeroVector,bSubmerged);
+		const FVector Observer=Pawn?Pawn->GetActorLocation():FVector::ZeroVector;
+		Simulate(Dt,Observer,bSubmerged);
+		UpdateMarineSnow(Observer,bSubmerged);
 	}
 }

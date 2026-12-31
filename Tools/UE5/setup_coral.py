@@ -72,7 +72,7 @@ def install():
         new.set_editor_property("tags",[TAG])
         new.set_editor_property("coral_meshes",meshes)
         if not performance_ok:
-            new.set_editor_property("max_instances",2200)
+            new.set_editor_property("max_instances",4200)
             unreal.log_warning("[Coral] Lower instance budget selected because some LODs failed.")
     except Exception:
         actors.destroy_actor(new);raise

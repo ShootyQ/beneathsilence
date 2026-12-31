@@ -17,11 +17,11 @@ public:
 	UPROPERTY(EditAnywhere, Category="Coral")
 	TArray<TObjectPtr<UStaticMesh>> CoralMeshes;
 
-	UPROPERTY(EditAnywhere, Category="Coral", meta=(ClampMin="100",ClampMax="9000"))
-	int32 MaxInstances = 4200;
+	UPROPERTY(EditAnywhere, Category="Coral", meta=(ClampMin="100",ClampMax="18000"))
+	int32 MaxInstances = 11000;
 
 	UPROPERTY(EditAnywhere, Category="Coral", meta=(ClampMin="0.25",ClampMax="2"))
-	float ColonyDensity = 1.0f;
+	float ColonyDensity = 1.35f;
 
 	UPROPERTY(EditAnywhere, Category="Coral", meta=(ClampMin="2000",ClampMax="16000"))
 	int32 CullDistanceCm = 8000;

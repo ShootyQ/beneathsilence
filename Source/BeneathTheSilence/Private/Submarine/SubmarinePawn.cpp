@@ -1039,7 +1039,7 @@ void ASubmarinePawn::UpdateUnderwaterOpticsAndAudio(float DeltaTime)
 		const float CameraDepthFade = 1.0f - FMath::SmoothStep(22.0f, 75.0f, CurrentDepthM);
 		// Keep the artist's 0–6 control, but map it to a bounded ambient
 		// term rather than letting the floor become a giant light emitter.
-		const float SafeAmbient = FMath::Clamp(ShelfDaylightStrength * 0.12f, 0.0f, 0.72f);
+		const float SafeAmbient = FMath::Clamp(ShelfDaylightStrength * 0.075f, 0.0f, 0.45f);
 		ShelfMaterial->SetScalarParameterValue(TEXT("ShelfDaylight"), SafeAmbient * Daylight * CameraDepthFade * Immersion);
 	}
 
@@ -1062,11 +1062,11 @@ void ASubmarinePawn::UpdateUnderwaterOpticsAndAudio(float DeltaTime)
 			// Color is inscattering, not an opaque blue tint on the window.
 			const FLinearColor ShallowTurquoise = FMath::Lerp(
 				FLinearColor(0.012f, 0.045f, 0.075f),
-				FLinearColor(0.025f, 0.12f, 0.16f), Daylight);
+				FLinearColor(0.032f, 0.24f, 0.29f), Daylight);
 			const FLinearColor DeepAbyssBlue(0.004f, 0.012f, 0.027f);
 			const FLinearColor UnderwaterFogColor = FMath::Lerp(ShallowTurquoise, DeepAbyssBlue, DepthT);
-			const float ShallowDensity = FMath::Lerp(0.008f, 0.0018f, Daylight);
-			const float UnderwaterDensity = FMath::Lerp(ShallowDensity, 0.058f, DepthT);
+			const float ShallowDensity = FMath::Lerp(0.065f, 0.038f, Daylight);
+			const float UnderwaterDensity = FMath::Lerp(ShallowDensity, 0.085f, DepthT);
 
 			for (TActorIterator<AExponentialHeightFog> It(World); It; ++It)
 			{

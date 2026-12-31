@@ -10,7 +10,7 @@
 
 namespace
 {
-	const float SpeciesSizeCm[] = {135,80,91,112,85,120,90,76,86,88,75,31,70};
+	const float SpeciesSizeCm[] = {205,125,142,174,132,185,140,118,133,136,75,31,70};
 	constexpr int32 SpeciesCount = UE_ARRAY_COUNT(SpeciesSizeCm);
 	constexpr int32 TexturedCount = 10;
 
@@ -24,7 +24,7 @@ namespace
 
 	FIntVector Cell(const FVector& P)
 	{
-		return FIntVector(FMath::FloorToInt(P.X/125),FMath::FloorToInt(P.Y/125),FMath::FloorToInt(P.Z/125));
+		return FIntVector(FMath::FloorToInt(P.X/220),FMath::FloorToInt(P.Y/220),FMath::FloorToInt(P.Z/220));
 	}
 	struct FColonyPoint { FVector Pos; float Radius; };
 }
@@ -61,8 +61,8 @@ void ACoralColonies::BeginPlay()
 	FRandomStream Rng(391172);
 	TMap<FIntVector,TArray<FColonyPoint>> Occupied;
 	int32 Total=0, RockTotal=0;
-	const int32 Budget=FMath::Clamp(MaxInstances,100,9000);
-	const int32 RockBudget=FMath::RoundToInt(Budget*.79f);
+	const int32 Budget=FMath::Clamp(MaxInstances,100,18000);
+	const int32 RockBudget=FMath::RoundToInt(Budget*.91f);
 	auto Add = [&](int32 Species,const FVector& P,const FVector& SurfaceNormal,bool bRock)->bool
 	{
 		if (Total>=Budget || !CoralMeshes.IsValidIndex(Species) || !CoralMeshes[Species]) return false;
@@ -70,16 +70,16 @@ void ACoralColonies::BeginPlay()
 		const FVector Size=Bounds[Species].GetSize();
 		const double MaxSize=FMath::Max3(Size.X,Size.Y,Size.Z);
 		if (MaxSize < .01) return false;
-		const float Length=SpeciesSizeCm[Species]*Rng.FRandRange(.8f,1.2f);
+		const float Length=SpeciesSizeCm[Species]*Rng.FRandRange(.8f,1.2f)*(bRock?FMath::Sqrt(FMath::Clamp(ColonyDensity,0.25f,2.0f)):1.0f);
 		const double Scale=Length/MaxSize;
-		const float Radius=FMath::Clamp(static_cast<float>(FMath::Max(Size.X,Size.Y)*Scale*.37),20.0f,60.0f);
+		const float Radius=FMath::Clamp(static_cast<float>(FMath::Max(Size.X,Size.Y)*Scale*.37),24.0f,90.0f);
 		const FIntVector Key=Cell(P);
 		for (int32 X=-1;X<=1;++X)
 			for (int32 Y=-1;Y<=1;++Y)
 				for (int32 Z=-1;Z<=1;++Z)
 					if (const auto* Near=Occupied.Find(Key+FIntVector(X,Y,Z)))
 						for (const FColonyPoint& Other:*Near)
-							if (FVector::DistSquared(P,Other.Pos)<FMath::Square(Radius+Other.Radius)*.76f) return false;
+							if (FVector::DistSquared(P,Other.Pos)<FMath::Square(Radius+Other.Radius)*(bRock?.56f:.76f)) return false;
 
 		// Align local growth axis to the actual collision normal; preserve
 		// the original authored material, UVs and proportions.
@@ -106,56 +106,60 @@ void ACoralColonies::BeginPlay()
 		return A.Get()->GetOwner()->GetName()<B.Get()->GetOwner()->GetName();
 	});
 	int32 PatchCount=0;
+	// Give every eligible formation a share, weighted toward the starter reefs.
+	// Sample top and all four sides rather than isolated 2m-radius patches.
+	struct FReefSurface { UStaticMeshComponent* Rock; FBox Box; double Weight; };
+	TArray<FReefSurface> Surfaces;
+	double RemainingWeight=0;
 	for (const auto& Weak:Rocks)
 	{
-		if (RockTotal>=RockBudget) break;
 		UStaticMeshComponent* Rock=Weak.Get();
 		if (!Rock) continue;
 		const FBox Box=Rock->Bounds.GetBox();
 		if (Box.Max.Z<-5800 || Box.Min.Z>-170) continue;
 		const FVector S=Box.GetSize();
+		const double Area=S.X*S.Y+2*(S.X+S.Y)*S.Z;
+		const double Distance=Box.GetCenter().Size2D();
+		const double Weight=FMath::Max(1.0,Area/16000.0)*FMath::Lerp(4.0,0.45,FMath::Clamp(Distance/30000.0,0.0,1.0));
+		Surfaces.Add({Rock,Box,Weight});
+		RemainingWeight+=Weight;
+	}
+	for (const FReefSurface& Reef:Surfaces)
+	{
+		if (RockTotal>=RockBudget) break;
+		UStaticMeshComponent* Rock=Reef.Rock;
+		const FBox Box=Reef.Box;
+		const FVector S=Box.GetSize();
+		const int32 Target=FMath::Clamp(FMath::RoundToInt(static_cast<float>((RockBudget-RockTotal)*Reef.Weight/FMath::Max(1.0,RemainingWeight))),1,700);
+		RemainingWeight-=Reef.Weight;
 		const bool bCaveInterior=Rock->GetStaticMesh() && Rock->GetStaticMesh()->GetPathName().Contains(TEXT("caveinterior"),ESearchCase::IgnoreCase);
-		// Cave portals are preferentially dressed from above. No corals
-		// are deliberately spawned into an opening or through an arch.
-		const int32 Patches=FMath::Clamp(FMath::RoundToInt((S.X+S.Y)/650.0*ColonyDensity),2,7);
-		for (int32 Patch=0;Patch<Patches && RockTotal<RockBudget;++Patch)
+		int32 Made=0;
+		const double TopArea=S.X*S.Y, XArea=S.Y*S.Z, YArea=S.X*S.Z;
+		const double Area=TopArea+2*XArea+2*YArea;
+		for (int32 Try=0;Try<Target*10 && Made<Target && RockTotal<RockBudget;++Try)
 		{
-			FHitResult Anchor;
-			bool bHit=false;
-			for (int32 Try=0;Try<8 && !bHit;++Try)
-			{
-				const int32 Face=(Try<4 || bCaveInterior)?0:Rng.RandRange(0,4);
-				const float X=Rng.FRandRange(Box.Min.X+S.X*.08,Box.Max.X-S.X*.08);
-				const float Y=Rng.FRandRange(Box.Min.Y+S.Y*.08,Box.Max.Y-S.Y*.08);
-				const float Z=Rng.FRandRange(Box.Min.Z+S.Z*.18,Box.Max.Z-S.Z*.12);
-				FVector A(X,Y,Box.Max.Z+150), B(X,Y,Box.Min.Z-150);
-				if (Face==1) { A=FVector(Box.Min.X-150,Y,Z);B=FVector(Box.Max.X+150,Y,Z); }
-				if (Face==2) { A=FVector(Box.Max.X+150,Y,Z);B=FVector(Box.Min.X-150,Y,Z); }
-				if (Face==3) { A=FVector(X,Box.Min.Y-150,Z);B=FVector(X,Box.Max.Y+150,Z); }
-				if (Face==4) { A=FVector(X,Box.Max.Y+150,Z);B=FVector(X,Box.Min.Y-150,Z); }
-				bHit=SurfaceHit(Rock,A,B,Anchor);
-			}
-			if (!bHit) continue;
-			const FVector N=Anchor.ImpactNormal.GetSafeNormal();
-			const auto Frame=FRotationMatrix::MakeFromZ(N);
-			const FVector U=Frame.GetScaledAxis(EAxis::X), V=Frame.GetScaledAxis(EAxis::Y);
-			const int32 Dominant=Rng.RandRange(0,TexturedCount-1);
-			const int32 Target=FMath::Clamp(FMath::RoundToInt(12*ColonyDensity),5,24);
-			const float Spread=Rng.FRandRange(155,280)*FMath::Sqrt(ColonyDensity);
-			int32 Made=0;
-			for (int32 Try=0;Try<Target*4 && Made<Target && RockTotal<RockBudget;++Try)
-			{
-				const float A=Rng.FRandRange(0,static_cast<float>(TWO_PI));
-				const float R=Spread*FMath::Sqrt(Rng.FRand());
-				const FVector P=Anchor.ImpactPoint+(U*FMath::Cos(A)+V*FMath::Sin(A))*R;
-				FHitResult Hit;
-				if (!SurfaceHit(Rock,P+N*240,P-N*270,Hit) || FVector::DotProduct(N,Hit.ImpactNormal)<.55)
-					continue;
-				const int32 Species=Rng.FRand()<.57f ? Dominant:Rng.RandRange(0,TexturedCount-1);
-				if (Add(Species,Hit.ImpactPoint,Hit.ImpactNormal,true)) ++Made;
-			}
-			if (Made>0) ++PatchCount;
+			const double Pick=Rng.FRand()*Area;
+			const int32 Face=bCaveInterior || Pick<TopArea ? 0 : Pick<TopArea+XArea ? 1 :
+				Pick<TopArea+2*XArea ? 2 : Pick<TopArea+2*XArea+YArea ? 3 : 4;
+			const double X=Rng.FRandRange(Box.Min.X,Box.Max.X);
+			const double Y=Rng.FRandRange(Box.Min.Y,Box.Max.Y);
+			const double Z=Rng.FRandRange(Box.Min.Z,Box.Max.Z);
+			FVector A(X,Y,Box.Max.Z+100), B(X,Y,Box.Min.Z-100);
+			if (Face==1) { A=FVector(Box.Min.X-100,Y,Z); B=FVector(Box.Max.X+100,Y,Z); }
+			if (Face==2) { A=FVector(Box.Max.X+100,Y,Z); B=FVector(Box.Min.X-100,Y,Z); }
+			if (Face==3) { A=FVector(X,Box.Min.Y-100,Z); B=FVector(X,Box.Max.Y+100,Z); }
+			if (Face==4) { A=FVector(X,Box.Max.Y+100,Z); B=FVector(X,Box.Min.Y-100,Z); }
+			FHitResult Hit;
+			if (!SurfaceHit(Rock,A,B,Hit)) continue;
+			float Ground=0;
+			if (BeneathSeabed::Sample(Floors,Hit.ImpactPoint,Ground) && Hit.ImpactPoint.Z<Ground-10) continue;
+			// Stable local species neighbourhoods with occasional mixed coral.
+			const FIntVector Cluster(FMath::FloorToInt(Hit.ImpactPoint.X/450),FMath::FloorToInt(Hit.ImpactPoint.Y/450),FMath::FloorToInt(Hit.ImpactPoint.Z/350));
+			const int32 Dominant=static_cast<int32>(GetTypeHash(Cluster)%TexturedCount);
+			const int32 Species=Rng.FRand()<.58f ? Dominant:Rng.RandRange(0,TexturedCount-1);
+			if (Add(Species,Hit.ImpactPoint,Hit.ImpactNormal,true)) ++Made;
 		}
+		if (Made>0) ++PatchCount;
 	}
 	// Small banks around the existing shallow habitat markers. Keep open
 	// sand between tightly grouped patches. Avoid the ship's anchorage.
