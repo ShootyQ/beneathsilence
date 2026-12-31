@@ -39,6 +39,17 @@ def create():
     for src,dst,pin in ((world,scale,"A"),(scale,shift,"A"),(shift,packed,"")):
         if not edit.connect_material_expressions(src,"",dst,pin):
             raise RuntimeError("Cannot create world-space caustic coordinates")
+    # Use the camera rather than the sub centre so bobbing and the seat slider
+    # cannot drag the overhead pattern around. Same centred 2048 m tile as world.
+    eye=node(unreal.MaterialExpressionCameraPositionWS,-1840,1190)
+    eye_scale=node(unreal.MaterialExpressionMultiply,-1620,1190)
+    eye_scale.set_editor_property("const_b",1.0/204800.0)
+    eye_shift=node(unreal.MaterialExpressionAdd,-1400,1190)
+    eye_shift.set_editor_property("const_b",.5)
+    eye_pack=node(unreal.MaterialExpressionFrac,-1180,1190)
+    for src,dst,pin in ((eye,eye_scale,"A"),(eye_scale,eye_shift,"A"),(eye_shift,eye_pack,"")):
+        if not edit.connect_material_expressions(src,"",dst,pin):
+            raise RuntimeError("Cannot create camera coordinates for wave underside")
     clock=node(unreal.MaterialExpressionTime,-900,1130)
     sun=node(unreal.MaterialExpressionVectorParameter,-900,1320)
     sun.set_editor_property("parameter_name","SunProjection")
@@ -48,6 +59,7 @@ def create():
     code.set_editor_property("output_type",unreal.CustomMaterialOutputType.CMOT_FLOAT3)
     pairs=[(scene,"Color","SceneRGB"),(depth,"Color","DepthCm"),(strength,"","Strength"),(day,"","Day"),(dive,"","DiveDepth")]
     pairs.extend([(packed,"","WrappedPos"),(clock,"","WaveClock"),(sun,"","SunSlope"),(gain,"","RippleGain")])
+    pairs.append((eye_pack,"","PackedEye"))
     pairs.append((node(unreal.MaterialExpressionCameraVectorWS,-900,1680),"","ToEye"))
     pairs.append((param("LivingSurface",0.,1820),"","Live"))
     for i,key in enumerate(("EntryClock","SwellWeather","WaveSouth","WaveCentre","WaveNorth","DepthScatter","DepthProfile","LampAxis")):
@@ -131,33 +143,55 @@ float pools=sin(dot(q,float2(.68,.37))+t*.42+.55*waves.x)
 float glint=network*(.87-.27*chop)-.09+.17*pools;
 lit+=clamp(weight*glint,-.65,.98)*float3(1.0,.98,.84)*lit*(1.0-saturate(lit));
 float3 underwater=lit*transmission+scatter*(1.0-transmission);
-// Only shade upward rays reaching the waterline. Scene depth is axial,
-// so compare reconstructed world height, allowing for non-depth-writing water.
-float above=DepthCm.r>100000. ? 1. : smoothstep(-.85-2.4*chop,-.05,worldM.z);
-float surface=activeWave*smoothstep(.0,.3,Day)*above*smoothstep(.10,.40,ray.z)*smoothstep(0.,1.5,metres);
+// Camera-ray intersection with the mean sea plane. Screen depth alone is
+// unreliable here because the native ocean can be invisible from below.
+float3 eyeM=(PackedEye.xyz-.5)*2048.;
+float travel=max(.05,-eyeM.z)/max(.045,ray.z);
+float clearPath=DepthCm.r>90000. ? 1. : smoothstep(-.55-1.8*chop,.04,worldM.z);
+float surface=activeWave*clearPath*smoothstep(.035,.18,ray.z)*smoothstep(0.,1.5,metres)
+            *(1.-smoothstep(72.,162.,travel))*smoothstep(.05,1.2,-eyeM.z);
+float2 entry=eyeM.xy+travel*ray.xy;
+float2 uvSea=float2(dot(entry,wind),dot(entry,float2(-wind.y,wind.x)));
+// Fade short ripples at grazing angles before they can alias.
+float footprint=length(fwidth(uvSea));
 [branch] if (surface>.0001)
 {
-    float2 entry=EntryClock.xy+DiveDepth*(SunSlope.xy+ray.xy/max(.10,ray.z));
-    float2 phase=float2(dot(entry,wind),dot(entry,float2(-wind.y,wind.x)));
-    float2 ripples=sin(phase*float2(2.1,3.2)+phase.yx*.74-t*float2(1.54,-1.16)+WaveCentre.y);
-    float2 bend=tilt*.42+ripples*(.005+.014*chop);
-    // Offset existing surface reflections only. Reject taps on foreground silhouettes.
+    float fine=1.-smoothstep(.09,.48,footprint);
+    float medium=1.-smoothstep(.42,1.6,footprint);
+    float2 phase=uvSea+.48*sin(uvSea.yx*float2(.51,.34)+t*float2(.67,-.54));
+    float2 swellSlope=sin(float2(dot(phase,float2(.66,.19))-t*1.53,
+                                  dot(phase,float2(.32,-.89))-t*1.19));
+    float2 folds=sin(phase*float2(1.87,2.34)+phase.yx*float2(.68,-.47)
+                     +swellSlope*1.46-t*float2(2.26,-1.95));
+    float2 lace=sin(phase.yx*float2(6.7,8.3)+phase*float2(3.4,-2.1)
+                    +folds*1.68-t*float2(3.2,-3.85));
+    float2 wavesXY=(.53*swellSlope+.32*medium*folds+.15*fine*lace)*(.17+.24*chop);
+    float2 slopeXY=tilt*.64+wind*wavesXY.x+float2(-wind.y,wind.x)*wavesXY.y;
+    float3 normalUp=normalize(float3(-slopeXY,1.));
+    float incidence=saturate(dot(ray,normalUp));
+    // Total internal reflection outside the refracted sky window.
+    float skyWindow=smoothstep(.626,.697,incidence);
     float2 baseUV=GetDefaultSceneTextureUV(Parameters,14);
-    float2 warpedUV=ClampSceneTextureUV(baseUV+bend*.055,14);
+    float2 warpedUV=ClampSceneTextureUV(baseUV+slopeXY*.048,14);
     float tapDepth=SceneTextureLookup(warpedUV,1,false).r;
-    float3 reflection=SceneTextureLookup(warpedUV,14,false).rgb;
+    float3 sampleRGB=SceneTextureLookup(warpedUV,14,false).rgb;
     float safeTap=smoothstep(280.,400.,tapDepth)*(1.-smoothstep(.015,.065,abs(tapDepth-DepthCm.r)/max(1.,DepthCm.r)));
-    float3 shimmer=lerp(original,reflection,safeTap*.72);
-    float3 sunRay=normalize(float3(-SunSlope.xy+bend,1.));
+    float3 shimmer=lerp(original,sampleRGB,safeTap*.82);
+    // Paint the reflected water column even when scene color is featureless sky.
+    float facets=saturate(.48+.29*swellSlope.x-.19*swellSlope.y+.26*folds.x*medium+.13*lace.y*fine);
+    float ridge=pow(saturate(1.-abs(facets-.72)*5.),3.)*medium;
+    float3 mirror=lerp(float3(.014,.115,.185),float3(.075,.54,.61),facets);
+    mirror+=float3(.24,.36,.33)*ridge*(.4+.6*facets);
+    mirror=mirror*(.055+.945*daylight)+shimmer*.075*daylight;
+    float3 sky=lerp(shimmer,float3(.52,.89,.98),.38)*daylight*(.78+.26*facets);
+    float3 sunRay=normalize(float3(-SunSlope.xy+slopeXY*.45,1.));
     float d2=dot(ray-sunRay,ray-sunRay);
-    float disk=1.-smoothstep(.000026,.00019,d2);
-    float halo=.31*exp(-d2*37.)+.42*exp(-d2*560.);
-    float skyWindow=smoothstep(.62,.72,ray.z+dot(ray.xy,bend));
-    float shaft=daylightMask*(1.-.43*chop)*exp(-.024*DiveDepth);
-    float3 ceiling=lerp(shimmer*ambient,scatter,1.-exp(-.024*DiveDepth/max(.18,ray.z)));
-    ceiling+=skyWindow*float3(.11,.22,.23)*daylight*(1.+.13*ripples.x)*(1.-.55*rough);
-    ceiling+=float3(1.,.94,.72)*shaft*(halo+disk*1.35)*(1.+.09*ripples.y);
-    underwater=lerp(underwater,saturate(ceiling),surface);
+    float disk=1.-smoothstep(.00004,.00032,d2);
+    float halo=.33*exp(-d2*37.)+.46*exp(-d2*560.);
+    float3 ceiling=lerp(mirror,sky,skyWindow);
+    ceiling+=float3(1.,.96,.78)*daylightMask*(1.-.43*rough)*(halo+disk*1.35);
+    float clarity=exp(-(.012+.009*rough)*travel);
+    underwater=lerp(underwater,lerp(scatter,saturate(ceiling),clarity),surface);
 }
 return lerp(SceneRGB.rgb,underwater,saturate(Strength));
 """)
