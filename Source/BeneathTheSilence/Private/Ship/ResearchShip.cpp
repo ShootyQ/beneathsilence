@@ -840,6 +840,8 @@ void AResearchShip::ApplySunAndFogToWorld()
 		{
 			if (UDirectionalLightComponent* LightComp = Cast<UDirectionalLightComponent>(It->GetLightComponent()))
 			{
+				// The world sun owns water/translucency/forward shading; fish fill stays secondary.
+				LightComp->SetForwardShadingPriority(10);
 				It->SetActorRotation(FRotator(-CurrentSunElevationDeg, CurrentSunYawDeg, 0.0f));
 				LightComp->SetIntensity(CurrentSunIntensity);
 				LightComp->SetLightColor(CurrentSunColor);

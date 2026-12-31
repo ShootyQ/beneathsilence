@@ -76,6 +76,7 @@ AShelfLife::AShelfLife()
 	FishDaylight->LightingChannels.bChannel1 = false;
 	FishDaylight->LightingChannels.bChannel2 = true;
 	FishDaylight->bAtmosphereSunLight = false;
+	FishDaylight->SetForwardShadingPriority(0);
 }
 
 bool AShelfLife::FloorHeight(const FVector& At, float& Z) const
