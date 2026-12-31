@@ -3,7 +3,7 @@ import unreal
 
 def create():
     folder="/Game/Assets/Seabed"
-    name="M_ShelfOptics585"
+    name="M_ShelfOptics586"
     assets=unreal.EditorAssetLibrary
     path=folder+"/"+name
     mat=assets.load_asset(path) if assets.does_asset_exist(path) else unreal.AssetToolsHelpers.get_asset_tools().create_asset(name,folder,unreal.Material,unreal.MaterialFactoryNew())
@@ -50,7 +50,7 @@ def create():
     pairs.extend([(packed,"","WrappedPos"),(clock,"","WaveClock"),(sun,"","SunSlope"),(gain,"","RippleGain")])
     pairs.append((node(unreal.MaterialExpressionCameraVectorWS,-900,1680),"","ToEye"))
     pairs.append((param("LivingSurface",0.,1820),"","Live"))
-    for i,key in enumerate(("EntryClock","SwellWeather","WaveSouth","WaveCentre","WaveNorth")):
+    for i,key in enumerate(("EntryClock","SwellWeather","WaveSouth","WaveCentre","WaveNorth","DepthScatter","DepthProfile","LampAxis")):
         v=node(unreal.MaterialExpressionVectorParameter,-900,2020+i*200)
         v.set_editor_property("parameter_name",key)
         v.set_editor_property("default_value",unreal.LinearColor(0,0,0,1))
@@ -65,7 +65,12 @@ def create():
 // The first 2.8 metres are untouched: the cockpit is not submerged.
 // Attenuation is bounded in the post-tonemap buffer, not extra light/exposure.
 float metres=clamp((DepthCm.r-280.0)*0.01,0.0,200.0);
-float deep=smoothstep(18.0,95.0,DiveDepth);
+// Profile is evaluated once per frame in DepthAtmosphere.h.
+float deep=saturate(DepthProfile.z);
+float ambient=saturate(DepthProfile.y);
+float3 ray=-normalize(ToEye.xyz);
+float exterior=smoothstep(0.,1.8,metres);
+float beam=smoothstep(.809,.961,dot(ray,LampAxis.xyz))*(1.-smoothstep(6.,36.,metres));
 // More transparent tropical water: keep warm colors on nearby reefs,
 // with stronger blue absorption/scattering only as distance/depth increases.
 float3 extinction=lerp(float3(.032,.014,.009),float3(.16,.10,.075),deep);
@@ -74,21 +79,23 @@ float storm=saturate(SwellWeather.z);
 float rough=max(chop,storm);
 float activeWave=Live*(1.0-smoothstep(44.,64.,DiveDepth));
 extinction*=lerp(1.,lerp(.77,1.8,rough),Live*(1.-deep));
-float3 transmission=exp(-extinction*metres);
-float daylight=saturate(Day)*(1.0-deep*0.97);
-float3 scatter=lerp(float3(.018,.047,.064),float3(.105,.56,.73),daylight);
+// Preserve close-range color in the real bow light cones. Never add light.
+float3 transmission=exp(-extinction*metres*(1.-.57*beam*deep));
+float daylight=saturate(Day)*ambient;
+float3 scatter=lerp(float3(.018,.047,.064)*ambient,DepthScatter.xyz,saturate(Day));
 float3 original=max(SceneRGB.rgb,0.0);
 float3 lifted=pow(original,0.87);
 float luma=dot(lifted,float3(.2126,.7152,.0722));
 lifted=max(0.0,lerp(luma.xxx,lifted,1.14));
 float tropical=smoothstep(0.0,2.0,metres)*daylight;
 float3 lit=lerp(original,lifted,tropical*.72);
+lit*=lerp(1.,lerp(ambient,1.,beam),exterior);
 // A common projected irradiance pattern for visible depth-writing geometry.
 float3 worldM=(WrappedPos.xyz-.5)*2048.0;
 float waterZ=-worldM.z;
 float rangeMask=1.0-smoothstep(27.0,62.0,metres);
 float sunMask=smoothstep(.45,1.65,waterZ)*(1.0-smoothstep(22.0,46.0,waterZ));
-float sunlit=smoothstep(.25,.78,Day)*(1.0-smoothstep(22.0,52.0,DiveDepth));
+float sunlit=smoothstep(.25,.78,Day)*DepthProfile.x*(1.-smoothstep(52.,64.,DiveDepth));
 float weight=saturate(Strength)*sunlit*rangeMask*sunMask*smoothstep(.0,1.4,metres);
 weight*=smoothstep(.045,.27,luma)*clamp(RippleGain,0.0,2.0);
 float2 q=worldM.xy-waterZ*SunSlope.xy;
@@ -126,7 +133,6 @@ lit+=clamp(weight*glint,-.65,.98)*float3(1.0,.98,.84)*lit*(1.0-saturate(lit));
 float3 underwater=lit*transmission+scatter*(1.0-transmission);
 // Only shade upward rays reaching the waterline. Scene depth is axial,
 // so compare reconstructed world height, allowing for non-depth-writing water.
-float3 ray=-normalize(ToEye.xyz);
 float above=DepthCm.r>100000. ? 1. : smoothstep(-.85-2.4*chop,-.05,worldM.z);
 float surface=activeWave*smoothstep(.0,.3,Day)*above*smoothstep(.10,.40,ray.z)*smoothstep(0.,1.5,metres);
 [branch] if (surface>.0001)
@@ -148,7 +154,7 @@ float surface=activeWave*smoothstep(.0,.3,Day)*above*smoothstep(.10,.40,ray.z)*s
     float halo=.31*exp(-d2*37.)+.42*exp(-d2*560.);
     float skyWindow=smoothstep(.62,.72,ray.z+dot(ray.xy,bend));
     float shaft=daylightMask*(1.-.43*chop)*exp(-.024*DiveDepth);
-    float3 ceiling=lerp(shimmer,scatter,1.-exp(-.024*DiveDepth/max(.18,ray.z)));
+    float3 ceiling=lerp(shimmer*ambient,scatter,1.-exp(-.024*DiveDepth/max(.18,ray.z)));
     ceiling+=skyWindow*float3(.11,.22,.23)*daylight*(1.+.13*ripples.x)*(1.-.55*rough);
     ceiling+=float3(1.,.94,.72)*shaft*(halo+disk*1.35)*(1.+.09*ripples.y);
     underwater=lerp(underwater,saturate(ceiling),surface);

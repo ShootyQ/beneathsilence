@@ -5,7 +5,7 @@ from math import cos, degrees, radians, acos, exp
 root=Path(__file__).resolve().parents[2]
 shader=(root/"Tools/UE5/water_optics.py").read_text()
 pawn=(root/"Source/BeneathTheSilence/Private/Submarine/SubmarinePawn.cpp").read_text()
-for key in ("LivingSurface","WaveSouth","WaveCentre","WaveNorth","SwellWeather","EntryClock","M_ShelfOptics585"):
+for key in ("LivingSurface","WaveSouth","WaveCentre","WaveNorth","SwellWeather","EntryClock","M_ShelfOptics586"):
     assert key in shader and key in pawn,key
 assert "FOceanWaveSampler::SampleSurfaceHeight(GetWorld(),P,Params)" in pawn
 assert "smoothstep(0.,1.5,metres)" in shader and "DepthCm.r-280.0" in shader

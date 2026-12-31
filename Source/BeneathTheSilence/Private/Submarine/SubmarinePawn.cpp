@@ -1,5 +1,6 @@
 #include "Submarine/SubmarinePawn.h"
 #include "Ocean/SeabedQuery.h"
+#include "Ocean/DepthAtmosphere.h"
 #include "Ocean/GeologyQuery.h"
 
 #include "Ocean/OceanWaveSampler.h"
@@ -38,6 +39,8 @@ namespace
 {
 	TAutoConsoleVariable<float> CVarSubMouseScale(TEXT("bts.MouseScale"),1.5f,
 		TEXT("Assisted RMB yaw and pitch multiplier. 1 restores original response."));
+	TAutoConsoleVariable<float> CVarDepthPreview(TEXT("bts.DepthPreview"),-1.f,
+		TEXT("Underwater lighting preview in metres. Negative follows the real dive."));
 	TAutoConsoleVariable<float> CVarLivingSurface(TEXT("bts.LivingSurface"),1.0f,
 		TEXT("Wave shadows, underside shimmer, refracted sun and sea-state visibility (0/1)."));
 	TAutoConsoleVariable<float> CVarSunDetail(TEXT("bts.SunDetail"),1.0f,
@@ -192,7 +195,12 @@ void ASubmarinePawn::BeginPlay()
 	}
 
 	LoadCockpitAssets();
-	UMaterialInterface* Optics=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Assets/Seabed/M_ShelfOptics585.M_ShelfOptics585"),nullptr,LOAD_NoWarn);
+	UMaterialInterface* Optics=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Assets/Seabed/M_ShelfOptics586.M_ShelfOptics586"),nullptr,LOAD_NoWarn);
+	if (!Optics)
+	{
+		UE_LOG(LogTemp,Warning,TEXT("BTS586: Missing depth optics. Execute Tools/UE5/setup_living_surface.py outside Play."));
+		Optics=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Assets/Seabed/M_ShelfOptics585.M_ShelfOptics585"),nullptr,LOAD_NoWarn);
+	}
 	if (!Optics)
 	{
 		UE_LOG(LogTemp,Warning,TEXT("BTS585: Missing living surface. Execute Tools/UE5/setup_living_surface.py outside Play."));
@@ -210,7 +218,7 @@ void ASubmarinePawn::BeginPlay()
 		{
 			WaterOpticsMaterial->SetScalarParameterValue(TEXT("WaterStrength"),0.0f);
 			PilotCamera->PostProcessSettings.AddBlendable(WaterOpticsMaterial.Get(),1.0f);
-			UE_LOG(LogTemp,Display,TEXT("BTS585: Camera %s, assisted mouse scale %.2f"),*Optics->GetName(),CVarSubMouseScale.GetValueOnGameThread());
+			UE_LOG(LogTemp,Display,TEXT("BTS586: Camera %s, assisted mouse scale %.2f"),*Optics->GetName(),CVarSubMouseScale.GetValueOnGameThread());
 		}
 	}
 	HeadingDeg = GetActorRotation().Yaw;
@@ -1066,7 +1074,10 @@ void ASubmarinePawn::UpdateUnderwaterOpticsAndAudio(float DeltaTime)
 	UpdateShallowSunFill(LastWaterSurfaceZCm, Daylight);
 	// Deep-sea searchlights are sized for black water. In sunlit shallows,
 	// their old full intensity blew nearby fish out to white.
-	const float ShallowBright = bUnderwaterNow ? Daylight*(1.0f-FMath::SmoothStep(18.0f,52.0f,CurrentDepthM)) : 0.0f;
+	const float Preview=CVarDepthPreview.GetValueOnGameThread();
+	const float VisualDepth=bUnderwaterNow && Preview>=0.f ? Preview : CurrentDepthM;
+	const BTSDepth::Profile Zone=BTSDepth::Evaluate(VisualDepth);
+	const float ShallowBright = bUnderwaterNow ? Daylight*Zone.Sun : 0.0f;
 	const float TargetLamp = 220000.0f*FMath::Lerp(1.0f,0.003f,FMath::SmoothStep(0.25f,0.72f,ShallowBright));
 	for (USpotLightComponent* Lamp : {PortFloodlight.Get(),StarboardFloodlight.Get()})
 	{
@@ -1076,7 +1087,12 @@ void ASubmarinePawn::UpdateUnderwaterOpticsAndAudio(float DeltaTime)
 	{
 		WaterOpticsMaterial->SetScalarParameterValue(TEXT("WaterStrength"),bUnderwaterNow?Immersion:0.0f);
 		WaterOpticsMaterial->SetScalarParameterValue(TEXT("WaterDaylight"),Daylight);
-		WaterOpticsMaterial->SetScalarParameterValue(TEXT("WaterDepth"),CurrentDepthM);
+		WaterOpticsMaterial->SetScalarParameterValue(TEXT("WaterDepth"),VisualDepth);
+		WaterOpticsMaterial->SetVectorParameterValue(TEXT("DepthScatter"),FLinearColor(Zone.Red,Zone.Green,Zone.Blue));
+		WaterOpticsMaterial->SetVectorParameterValue(TEXT("DepthProfile"),FLinearColor(Zone.Sun,Zone.Ambient,Zone.Haze));
+		const FVector BeamDir=PortFloodlight && StarboardFloodlight && bFloodlightsOn ?
+			(PortFloodlight->GetForwardVector()+StarboardFloodlight->GetForwardVector()).GetSafeNormal() : FVector::ZeroVector;
+		WaterOpticsMaterial->SetVectorParameterValue(TEXT("LampAxis"),FLinearColor(BeamDir.X,BeamDir.Y,BeamDir.Z));
 		WaterOpticsMaterial->SetScalarParameterValue(TEXT("CausticGain"),FMath::Clamp(CVarSunDetail.GetValueOnGameThread(),0.0f,2.0f));
 		if (const AResearchShip* SunShip = MotherShip.Get())
 		{
@@ -1098,7 +1114,7 @@ void ASubmarinePawn::UpdateUnderwaterOpticsAndAudio(float DeltaTime)
 				const float Storm=SunShip->GetOceanMood()==EOceanMoodPreset::HeavyStormFog ? 1.f : 0.f;
 				WaterOpticsMaterial->SetVectorParameterValue(TEXT("SwellWeather"),
 					FLinearColor(FMath::Cos(Wind),FMath::Sin(Wind),Storm,1.f));
-				if (CurrentDepthM<65.f)
+				if (VisualDepth<65.f)
 				{
 					// Trace against mean sea level to keep the sampling patch stable as the sub bobs.
 					const FVector Eye=PilotCamera ? PilotCamera->GetComponentLocation() : GetActorLocation();
@@ -1122,7 +1138,7 @@ void ASubmarinePawn::UpdateUnderwaterOpticsAndAudio(float DeltaTime)
 	}
 	if (ShelfMaterial)
 	{
-		const float CameraDepthFade = 1.0f - FMath::SmoothStep(22.0f, 75.0f, CurrentDepthM);
+		const float CameraDepthFade = Zone.Sun;
 		// Keep the artist's 0–6 control, but map it to a bounded ambient
 		// term rather than letting the floor become a giant light emitter.
 		const float SafeAmbient = FMath::Clamp(ShelfDaylightStrength * 0.105f, 0.0f, 0.58f);
@@ -1143,16 +1159,11 @@ void ASubmarinePawn::UpdateUnderwaterOpticsAndAudio(float DeltaTime)
 	{
 		if (UWorld* World = GetWorld())
 		{
-			const float DepthT = FMath::SmoothStep(18.0f, 95.0f, CurrentDepthM);
-			// Keep the sunlit shelf clear enough to see dunes 20+ m away.
-			// Color is inscattering, not an opaque blue tint on the window.
-			const FLinearColor ShallowTurquoise = FMath::Lerp(
-				FLinearColor(0.012f, 0.045f, 0.075f),
-				FLinearColor(0.025f, 0.23f, 0.34f), Daylight);
-			const FLinearColor DeepAbyssBlue(0.004f, 0.012f, 0.027f);
-			const FLinearColor UnderwaterFogColor = FMath::Lerp(ShallowTurquoise, DeepAbyssBlue, DepthT);
+			const FLinearColor DayFog(Zone.Red*.24f,Zone.Green*.41f,Zone.Blue*.46f);
+			const FLinearColor NightFog(.012f*Zone.Ambient,.045f*Zone.Ambient,.075f*Zone.Ambient);
+			const FLinearColor UnderwaterFogColor=FMath::Lerp(NightFog,DayFog,Daylight);
 			const float ShallowDensity = WaterOpticsMaterial ? FMath::Lerp(0.022f,0.006f,Daylight) : FMath::Lerp(0.065f,0.038f,Daylight);
-			const float UnderwaterDensity = FMath::Lerp(ShallowDensity, 0.085f, DepthT);
+			const float UnderwaterDensity = FMath::Lerp(ShallowDensity, 0.085f, Zone.Haze);
 
 			for (TActorIterator<AExponentialHeightFog> It(World); It; ++It)
 			{

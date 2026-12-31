@@ -1,4 +1,5 @@
 #include "Ocean/ShelfLife.h"
+#include "Ocean/DepthAtmosphere.h"
 #include "Ocean/SeabedQuery.h"
 #include "Ocean/GeologyQuery.h"
 #include "Engine/TargetPoint.h"
@@ -442,7 +443,9 @@ void AShelfLife::RenderFish(float Alpha)
 
 void AShelfLife::UpdateLight(float Daylight, float Depth, bool bSubmerged)
 {
-	const float Fade=1.0f-FMath::SmoothStep(22.0f,48.0f,Depth);
+	static IConsoleVariable* Preview=IConsoleManager::Get().FindConsoleVariable(TEXT("bts.DepthPreview"));
+	const float OverrideM=Preview ? Preview->GetFloat() : -1.f;
+	const float Fade=BTSDepth::Evaluate(OverrideM>=0.f ? OverrideM : Depth).Sun;
 	const float Immersion=FMath::SmoothStep(0.3f,2.0f,Depth);
 	static IConsoleVariable* SunDetail=IConsoleManager::Get().FindConsoleVariable(TEXT("bts.SunDetail"));
 	const float Gain=SunDetail?FMath::Clamp(SunDetail->GetFloat(),0.0f,2.0f):1.0f;

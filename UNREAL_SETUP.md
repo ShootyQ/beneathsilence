@@ -209,3 +209,11 @@ Close Unreal, pull, rebuild the editor and execute Tools/UE5/setup_living_surfac
 At 8–15 m in Calm, Morning, face heading 130°, pitch up 46°. At Noon use 145° and pitch up 60–65°. Hover and compare bts.LivingSurface 0 and 1. Look down across a sand/rock boundary for moving shade. Compare Calm, Storm, Storm Fog and Night. Check cockpit edges, recovery, an overhead arch and GPU/CPU times. The disk follows the central refracted sun direction and shifts with swell.
 
 Nine buoyancy queries per submerged frame above 65 m sample an 18 m patch near the entry point. Broad shading uses these heights, wind and the water clock. Fine ripples are procedural. Reflection distortion reuses the rendered image with a depth guard. This camera effect approximates surface visibility from scene depth and mean sea level. It cannot reflect off-screen objects or guarantee occlusion under every shallow overhang. The new surface fades out by 64 m. Weather changes attenuation without raising exposure. Local tests: python Tools/UE5/test_living_surface.py.
+
+## Phase 5.8.6 — Depth-based atmosphere
+
+Close Unreal, pull and rebuild the editor. Execute Tools/UE5/setup_living_surface.py outside Play. Wait for shader compilation, then look for BTS586: Camera M_ShelfOptics586 in Output Log. This only saves the optics material. Older optics are a fallback, without the new full camera grade.
+
+With the sub submerged, hover off a reef. Use bts.DepthPreview 10, 30, 60, 140, 350 and 550 in turn. Use L to compare the floodlights. Reset with bts.DepthPreview -1 to follow the dive. The preview changes lighting, including reef fill and fog, without changing actual depth, geometry, wave position, sound or physics. The lamp mask approximates the two bow cones after tone mapping, so verify the view with the lights off as well. Check actual dives at dawn, noon and night, and resurface to check weather restoration.
+
+Edit Anchors in Source/BeneathTheSilence/Private/Ocean/DepthAtmosphere.h and rebuild to tune the artistic targets. Smooth interpolation runs from tropical water through blue reef, fading sunlight, twilight and darkness to an abyss plateau at 500 m. Sun shafts and surface detail have shorter ranges than ambient light. For offline checks compile Tools/UE5/test_depth_atmosphere.cpp with C++17 and run the executable. Also run python Tools/UE5/test_living_surface.py.
