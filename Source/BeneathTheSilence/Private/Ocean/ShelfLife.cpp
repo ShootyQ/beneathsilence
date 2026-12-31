@@ -24,7 +24,7 @@ namespace
 {
 	constexpr int32 DriftCount=7*7*7;
 	TAutoConsoleVariable<float> CVarPlankton(TEXT("bts.Plankton"),1.f,
-		TEXT("Suspended particle visibility, 0 off, 1 normal, 2 stronger."));
+		TEXT("Suspended particle visibility, 0 off, 1 normal, 3 exaggerated test."));
 	TAutoConsoleVariable<float> CVarFishFill(TEXT("bts.FishFill"),.32f,
 		TEXT("Daylight bounce from reef fish albedo. 0 disables, .065 legacy, .32 default."));
 
@@ -322,7 +322,10 @@ void AShelfLife::BuildMarineSnow()
 	UMaterialInterface* Material=PlanktonMaterial.Get();
 	if (!Material) Material=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Assets/ShelfLife/Lighting/M_MarineSnow.M_MarineSnow"));
 	UE_LOG(LogTemp,Display,TEXT("BTS587: Drift material %s"),*GetNameSafe(Material));
-	if (!Sphere || !Material) return;
+	if (!Sphere) return;
+	if (!Material) Material=Sphere->GetMaterial(0);
+	if (!Material) return;
+	UE_LOG(LogTemp,Display,TEXT("BTS588: Plankton %s"),*Material->GetName());
 	MarineSnow=NewObject<UInstancedStaticMeshComponent>(this);
 	AddInstanceComponent(MarineSnow);
 	MarineSnow->SetupAttachment(SceneRoot);
@@ -344,7 +347,7 @@ void AShelfLife::BuildMarineSnow()
 void AShelfLife::UpdateMarineSnow(const FVector& Observer, bool bSubmerged)
 {
 	if (!MarineSnow) return;
-	const float Gain=FMath::Clamp(CVarPlankton.GetValueOnGameThread(),0.f,2.f);
+	const float Gain=FMath::Clamp(CVarPlankton.GetValueOnGameThread(),0.f,3.f);
 	const bool Visible=bSubmerged && Gain>0.f;
 	MarineSnow->SetVisibility(Visible);
 	if (!Visible) return;
@@ -352,7 +355,7 @@ void AShelfLife::UpdateMarineSnow(const FVector& Observer, bool bSubmerged)
 	// Seven cells per axis. Wrap the ID, not the position, so an observer
 	// crossing a boundary only recycles particles outside the visible sphere.
 	constexpr double CellSize=400.;
-	const FVector Drift(11.*DriftSeconds,5.*DriftSeconds,-2.8*DriftSeconds);
+	const FVector Drift(19.*DriftSeconds,9.*DriftSeconds,-4.*DriftSeconds);
 	const FVector Grid=(Observer-Drift)/CellSize;
 	const FIntVector Center(FMath::FloorToInt(Grid.X),FMath::FloorToInt(Grid.Y),FMath::FloorToInt(Grid.Z));
 	auto Wrap=[](int32 V){ return (V%7+7)%7; };
@@ -364,8 +367,8 @@ void AShelfLife::UpdateMarineSnow(const FVector& Observer, bool bSubmerged)
 				const int32 Slot=Wrap(Cell.X)+7*(Wrap(Cell.Y)+7*Wrap(Cell.Z));
 				FRandomStream Rng(static_cast<int32>(GetTypeHash(Cell)));
 				const double Phase=Rng.FRand()*TWO_PI;
-				const FVector Eddy(17.*FMath::Sin(.61*DriftSeconds+Phase),
-					12.*FMath::Cos(.42*DriftSeconds+Phase),8.*FMath::Sin(.77*DriftSeconds+Phase));
+				const FVector Eddy(26.*FMath::Sin(.76*DriftSeconds+Phase),
+					20.*FMath::Cos(.55*DriftSeconds+Phase),13.*FMath::Sin(.82*DriftSeconds+Phase));
 				const FVector P=(FVector(Cell.X,Cell.Y,Cell.Z)+FVector(Rng.FRand(),Rng.FRand(),Rng.FRand()))*CellSize+Drift+Eddy;
 				const float Dist=static_cast<float>(FVector::Dist(P,Observer));
 				const float Fade=FMath::SmoothStep(310.f,480.f,Dist)*(1.f-FMath::SmoothStep(870.f,1150.f,Dist))*
@@ -385,7 +388,7 @@ void AShelfLife::UpdateMarineSnow(const FVector& Observer, bool bSubmerged)
 					}
 				}
 				const float Shine=CatchLight*BeamIllumination;
-				const float Size=Rng.FRandRange(.008f,.021f)*Fade*FMath::Sqrt(Gain)*(1.f+.42f*Shine);
+				const float Size=Rng.FRandRange(.012f,.029f)*Fade*Gain*(1.f+.42f*Shine);
 				DriftTransforms[Slot]=FTransform(FQuat::Identity,P,FVector(Size));
 				MarineSnow->SetCustomDataValue(Slot,0,Shine*Gain,false);
 			}

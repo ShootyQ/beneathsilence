@@ -225,3 +225,9 @@ Close Unreal, pull and rebuild the editor. Open L_OceanShowcase outside Play. Ex
 Check Output Log for BTS587, M_SunlitDrift and the animated batch count. Look at sea fan and kelp tips at 5–10 m range. The bottom 12 percent stays fixed in local mesh coordinates. Bubble coral and pink blooms move less. The material uses a shared oscillation and per-instance phase, independent of the physics simulation. Compare bts.CoralSway 0, 1 and 2. The setting updates four times a second while the GPU animates every frame.
 
 At Noon, look across shafts with dark rock behind them. The 343-slot instanced pool fades in beyond 3.1 m and out by 11.5 m. Particles use the clipped beam centre lines and a soft radial falloff, approximating the shaft ribbons. Compare bts.Plankton 0, 1 and 2. Test bts.SunDetail 0 and Night to remove the sunlight contribution, then restore all three settings to 1. Compare frame times in a dense reef. Run python Tools/UE5/test_reef_motion.py for offline checks.
+
+## 5.8.8 — Visible reef motion
+
+Rebuild with the editor closed. No new Python step is required. Six soft species use nearby instance rotation around their original embedded base. Full movement within 18 m tapers to zero at 36 m. Existing 5.8.7 material overrides remain optional for extra tip bend and beam glints. Missing materials fall back to the mesh materials. Rigid species keep their hierarchical batches.
+
+In Play, stop close to a fan or kelp. Set bts.CoralSway 3 for a diagnostic with exaggerated movement and check BTS588 in Output Log every two seconds for a nearby count. Switch to 0 to restore resting poses, then 1 for normal. Test bts.Plankton 3 and restore 1. Check frame times on dense reefs. The new path updates nearby transforms per frame, with a single final render update per changed batch.

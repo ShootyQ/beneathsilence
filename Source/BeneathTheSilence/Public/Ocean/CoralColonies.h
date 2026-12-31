@@ -4,7 +4,7 @@
 #include "CoralColonies.generated.h"
 
 class UStaticMesh;
-class UHierarchicalInstancedStaticMeshComponent;
+class UInstancedStaticMeshComponent;
 class USceneComponent;
 class UMaterialInterface;
 class UMaterialInstanceDynamic;
@@ -39,9 +39,18 @@ protected:
 private:
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UMaterialInstanceDynamic>> SwayMIDs;
+	struct FFlexibleBatch
+	{
+		int32 Species;
+		FVector LocalBase;
+		TArray<FTransform> Rest;
+		TArray<uint8> Moving;
+	};
+	TArray<FFlexibleBatch> Flexible;
+	double MotionTime = 0.;
 	float LastSway = -1.f;
 	UPROPERTY(VisibleAnywhere)
 	TObjectPtr<USceneComponent> SceneRoot;
 	UPROPERTY(Transient)
-	TArray<TObjectPtr<UHierarchicalInstancedStaticMeshComponent>> Batches;
+	TArray<TObjectPtr<UInstancedStaticMeshComponent>> Batches;
 };

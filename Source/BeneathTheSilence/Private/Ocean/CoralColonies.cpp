@@ -6,6 +6,9 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/TargetPoint.h"
 #include "EngineUtils.h"
+#include "Engine/World.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Math/RotationMatrix.h"
@@ -13,9 +16,12 @@
 namespace
 {
 	TAutoConsoleVariable<float> CVarCoralSway(TEXT("bts.CoralSway"),1.f,
-		TEXT("Tip movement multiplier for soft reef species, 0 to 2."));
+		TEXT("Soft reef movement: 0 off, 1 normal, 3 exaggerated test."));
+	// Angle about the embedded base, in degrees. Rigid species remain hierarchical.
+	constexpr float RockAngle[]={0.f,1.55f,2.25f,6.f,0.f,7.f,0.f,0.f,1.65f,1.95f,0.f,0.f,0.f};
 	const float SpeciesSizeCm[] = {205,125,142,174,132,185,140,118,133,136,75,31,70};
 	constexpr int32 SpeciesCount = UE_ARRAY_COUNT(SpeciesSizeCm);
+	static_assert(UE_ARRAY_COUNT(RockAngle)==SpeciesCount);
 	constexpr int32 TexturedCount = 10;
 
 	bool SurfaceHit(UStaticMeshComponent* Mesh,const FVector& A,const FVector& B,FHitResult& Hit)
@@ -36,7 +42,7 @@ namespace
 ACoralColonies::ACoralColonies()
 {
 	PrimaryActorTick.bCanEverTick = true;
-	PrimaryActorTick.TickInterval = .25f; // Only poll the console setting. Motion runs on GPU.
+	PrimaryActorTick.TickInterval = 0.f;
 	SceneRoot = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 	SetRootComponent(SceneRoot);
 }
@@ -230,7 +236,10 @@ void ACoralColonies::BeginPlay()
 	for (int32 S=0;S<SpeciesCount;++S)
 	{
 		if (Transforms[S].IsEmpty() || !CoralMeshes.IsValidIndex(S) || !CoralMeshes[S]) continue;
-		UHierarchicalInstancedStaticMeshComponent* Batch=NewObject<UHierarchicalInstancedStaticMeshComponent>(this);
+		// Avoid rebuilding a hierarchical tree for every moving colony.
+		const bool Soft=RockAngle[S]>0.f;
+		UInstancedStaticMeshComponent* Batch=Soft ? NewObject<UInstancedStaticMeshComponent>(this)
+			: NewObject<UHierarchicalInstancedStaticMeshComponent>(this);
 		AddInstanceComponent(Batch);
 		Batch->SetupAttachment(SceneRoot);
 		Batch->SetMobility(EComponentMobility::Movable);
@@ -241,6 +250,7 @@ void ACoralColonies::BeginPlay()
 		Batch->SetCastShadow(false);
 		Batch->SetLightingChannels(true,false,true);
 		Batch->SetCullDistances(FMath::RoundToInt(CullDistanceCm*.65f),CullDistanceCm);
+		Batch->RegisterComponent();
 		if (SwayMaterials.IsValidIndex(S) && SwayMaterials[S])
 		{
 			if (UMaterialInstanceDynamic* Sway=Batch->CreateDynamicMaterialInstance(0,SwayMaterials[S].Get()))
@@ -249,11 +259,20 @@ void ACoralColonies::BeginPlay()
 				Batch->SetBoundsScale(1.25f);
 			}
 		}
-		Batch->RegisterComponent();
 		Batch->AddInstances(Transforms[S],false,true,false);
 		Batches[S]=Batch;
+		if (Soft)
+		{
+			FFlexibleBatch& Group=Flexible.AddDefaulted_GetRef();
+			Group.Species=S;
+			Group.LocalBase=Bounds[S].GetCenter();
+			Group.LocalBase.Z=Bounds[S].Min.Z;
+			Group.Rest=MoveTemp(Transforms[S]);
+			Group.Moving.SetNumZeroed(Group.Rest.Num());
+		}
 	}
-	SetActorTickEnabled(!SwayMIDs.IsEmpty());
+	SetActorTickEnabled(!Flexible.IsEmpty() || !SwayMIDs.IsEmpty());
+	UE_LOG(LogTemp,Display,TEXT("BTS588: %d flexible coral batches, %d optional GPU materials"),Flexible.Num(),SwayMIDs.Num());
 	UE_LOG(LogTemp,Display,TEXT("BTS587: %d swaying species batches"),SwayMIDs.Num());
 	UE_LOG(LogTemp,Display,TEXT("Coral: %d colonies/details (%d on rock faces), %d populated patches, budget %d."),Total,RockTotal,PatchCount,Budget);
 }
@@ -261,9 +280,53 @@ void ACoralColonies::BeginPlay()
 void ACoralColonies::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
-	const float Gain=FMath::Clamp(CVarCoralSway.GetValueOnGameThread(),0.f,2.f);
-	if (Gain==LastSway) return;
-	LastSway=Gain;
-	for (const auto& MID:SwayMIDs)
-		if (MID) MID->SetScalarParameterValue(TEXT("SwayGain"),Gain);
+	const float Gain=FMath::Clamp(CVarCoralSway.GetValueOnGameThread(),0.f,3.f);
+	if (Gain==0.f && LastSway==0.f) return;
+	APlayerController* PC=GetWorld()->GetFirstPlayerController();
+	if (!PC) return;
+	if (Gain!=LastSway)
+	{
+		for (const auto& MID:SwayMIDs)
+			if (MID) MID->SetScalarParameterValue(TEXT("SwayGain"),FMath::Min(Gain,1.5f));
+		LastSway=Gain;
+	}
+	MotionTime+=DeltaSeconds;
+	FVector Eye;
+	FRotator ViewRotation;
+	PC->GetPlayerViewPoint(Eye,ViewRotation);
+	int32 Active=0;
+	for (FFlexibleBatch& Group:Flexible)
+	{
+		UInstancedStaticMeshComponent* Batch=Batches[Group.Species].Get();
+		int32 Pending=INDEX_NONE;
+		FTransform PendingPose;
+		for (int32 I=0;I<Group.Rest.Num();++I)
+		{
+			const FTransform& Rest=Group.Rest[I];
+			const double DistanceSq=FVector::DistSquared(Eye,Rest.GetLocation());
+			const bool Near=Gain>0.f && DistanceSq<3600.*3600.;
+			if (!Near && !Group.Moving[I]) continue;
+			Group.Moving[I]=Near;
+			FTransform Pose=Rest;
+			if (Near)
+			{
+				++Active;
+				const FVector Pivot=Rest.TransformPosition(Group.LocalBase);
+				const double Fade=1.-FMath::SmoothStep(1800.,3600.,FMath::Sqrt(DistanceSq));
+				const double Phase=Pivot.X*.0018+Pivot.Y*.0011+Pivot.Z*.0007;
+				const double Surge=.74*FMath::Sin(1.39*MotionTime-Phase)
+					+.26*FMath::Sin(2.17*MotionTime+I*1.37);
+				const double Angle=FMath::DegreesToRadians(RockAngle[Group.Species]*Gain*Fade*Surge);
+				const FQuat Tilt(Rest.GetRotation().GetAxisX(),Angle);
+				Pose.SetRotation(Tilt*Rest.GetRotation());
+				Pose.SetTranslation(Pivot+Tilt.RotateVector(Rest.GetLocation()-Pivot));
+			}
+			if (Pending!=INDEX_NONE) Batch->UpdateInstanceTransform(Pending,PendingPose,true,false,false);
+			Pending=I;
+			PendingPose=Pose;
+		}
+		if (Pending!=INDEX_NONE) Batch->UpdateInstanceTransform(Pending,PendingPose,true,true,false);
+	}
+	if (Gain>2.f && static_cast<int32>(MotionTime*.5)!=static_cast<int32>((MotionTime-DeltaSeconds)*.5))
+		UE_LOG(LogTemp,Display,TEXT("BTS588: %d moving colonies within 36m"),Active);
 }

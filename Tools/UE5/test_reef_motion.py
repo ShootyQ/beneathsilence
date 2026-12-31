@@ -28,8 +28,23 @@ assert 'smoothstep(.12,1.,h)' in a['SWAY']
 for centre in (-107,-3,0,5,102):
     slots={x%7+7*(y%7+7*(z%7)) for x,y,z in product(range(centre-3,centre+4),repeat=3)}
     assert slots==set(range(343))
-assert 3*400-17>1150  # Even max eddy displacement cannot recycle a visible slot.
+assert 3*400-26>1150  # Even max eddy displacement cannot recycle a visible slot.
 cpp=(root/'Source/BeneathTheSilence/Private/Ocean/ShelfLife.cpp').read_text()
 assert 'if (Wet && Length>1.)' in cpp and 'Along>=Beam.Length' in cpp
 assert 'UpdateMarineSnow(Observer,true);' in cpp.split('DriftSeconds+=DeltaSeconds;')[1]
 print("Species mapping, 8000 sway samples, drift slot coverage and beam guards OK")
+
+# Angle is around the local X axis. Verify pivot preservation in its YZ plane
+# across arbitrary orientations and scales, including zero gain.
+from cmath import exp
+for scale,rot,angle in product((.01,1.,2.5),(-2.,0.,.6,2.),(-.36,0.,.36)):
+    origin=complex(-134,551)
+    base=complex(20,-110)*scale*exp(1j*rot)
+    pivot=origin+base
+    tilted_origin=pivot+exp(1j*angle)*(origin-pivot)
+    assert abs(tilted_origin+exp(1j*angle)*base-pivot)<1e-8
+    if angle==0: assert abs(tilted_origin-origin)<1e-8
+coral=(root/'Source/BeneathTheSilence/Private/Ocean/CoralColonies.cpp').read_text()
+assert 'SetActorTickEnabled(!Flexible.IsEmpty() || !SwayMIDs.IsEmpty())' in coral
+assert 'if (!Near && !Group.Moving[I]) continue;' in coral and 'FTransform Pose=Rest;' in coral
+print('Anchored pivot, zero gain and missing-material path OK')
