@@ -72,6 +72,8 @@ private:
 	TObjectPtr<UMaterialInstanceDynamic> RayMID;
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UMaterialInstanceDynamic>> FishMIDs;
+	FVector2D LastRaySlope = FVector2D(-9.0,-9.0);
+	TArray<TWeakObjectPtr<UStaticMeshComponent>> RayRocks;
 	FIntPoint LastRayCell = FIntPoint(MAX_int32, MAX_int32);
 	UPROPERTY(VisibleAnywhere)
 	TObjectPtr<UDirectionalLightComponent> FishDaylight;
@@ -90,7 +92,7 @@ private:
 	bool FloorHeight(const FVector& At, float& Z) const;
 	void BuildSchools();
 	void BuildRays();
-	void UpdateRayField(const FVector& Observer);
+	void UpdateRayField(const FVector& Observer, const FVector2D& Slope);
 	void BuildMarineSnow();
 	void UpdateMarineSnow(const FVector& Observer, bool bSubmerged);
 	void Simulate(float Dt, const FVector& Observer, bool bSubmerged);

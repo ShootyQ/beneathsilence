@@ -102,6 +102,7 @@ void AShelfLife::BeginPlay()
 		HabitatCenters.Append(Habitats,HabitatCount);
 	BeneathGeology::FSolids Rocks;
 	BeneathGeology::Gather(GetWorld(),Rocks);
+	RayRocks=Rocks;
 	TArray<FVector> ReefHomes;
 	for (const auto& Weak : Rocks)
 	{
@@ -236,37 +237,64 @@ void AShelfLife::BuildRays()
 	Rays->SetVisibility(false);
 }
 
-void AShelfLife::UpdateRayField(const FVector& Observer)
+void AShelfLife::UpdateRayField(const FVector& Observer, const FVector2D& Slope)
 {
 	if (!Rays) return;
 	constexpr double CellSize=950.0;
-	const FIntPoint Center(FMath::FloorToInt(Observer.X/CellSize),FMath::FloorToInt(Observer.Y/CellSize));
-	if (Center==LastRayCell) return;
+	// Find the surface footprint above the viewer along the refracted rays.
+	const FIntPoint Center(FMath::FloorToInt((Observer.X+Slope.X*Observer.Z)/CellSize),
+		FMath::FloorToInt((Observer.Y+Slope.Y*Observer.Z)/CellSize));
+	if (Center==LastRayCell && Slope.Equals(LastRaySlope,.002)) return;
 	LastRayCell=Center;
+	LastRaySlope=Slope;
 	TArray<FTransform> Cards;
-	Cards.Reserve(98);
+	Cards.SetNum(98);
+	const FCollisionQueryParams Params(SCENE_QUERY_STAT(SunShaft),true);
+	const FVector Travel(Slope.X,Slope.Y,-1.0);
+	const FVector Axis=Travel.GetSafeNormal();
+	const FVector Right=FVector::CrossProduct(Axis,FVector::ForwardVector).GetSafeNormal();
+	const FVector Across=FVector::CrossProduct(Axis,Right);
 	for (int32 X=-3;X<=3;++X)
 		for (int32 Y=-3;Y<=3;++Y)
 		{
 			const FIntPoint Cell=Center+FIntPoint(X,Y);
 			FRandomStream Rng(static_cast<int32>(GetTypeHash(Cell)^6029u));
-			const FVector Top((Cell.X+Rng.FRandRange(.15f,.85f))*CellSize,
-				(Cell.Y+Rng.FRandRange(.15f,.85f))*CellSize,-70.0);
-			FVector Bottom=Top+FVector(540,-310,-3400);
-			float Z=0;
-			const bool bFloor=FloorHeight(Bottom,Z);
-			const bool bWet=!bFloor || Z<-450;
-			if (bFloor) Bottom.Z=FMath::Max(static_cast<double>(Z)+75.0,-4200.0);
-			const FVector Axis=(Bottom-Top).GetSafeNormal();
-			const float Length=static_cast<float>(FVector::Dist(Top,Bottom));
-			const float Width=Rng.FRandRange(140,350);
+			const double U=Rng.FRandRange(.15f,.85f);
+			const double V=Rng.FRandRange(.15f,.85f);
+			const FVector Surface((Cell.X+U)*CellSize,(Cell.Y+V)*CellSize,0);
+			const FVector Top=Surface+Travel*65.0;
+			const FVector End=Surface+Travel*4200.0;
+			FBox Path(ForceInit);
+			Path+=Top;
+			Path+=End;
+			float Fraction=1.0f;
+			// A single centreline per shaft. Check only intersecting terrain
+			// tiles and tagged rock bounds when the grid or sunlight changes.
+			auto Clip=[&](const auto& Components)
+			{
+				for (const auto& Weak:Components)
+				{
+					UStaticMeshComponent* M=Weak.Get();
+					if (!M || !M->Bounds.GetBox().Intersect(Path)) continue;
+					FHitResult Hit;
+					if (M->LineTraceComponent(Hit,Top,End,Params))
+						Fraction=FMath::Min(Fraction,Hit.Time);
+				}
+			};
+			Clip(Floors);
+			Clip(RayRocks);
+			const FVector Bottom=Top+(End-Top)*Fraction;
+			float Ground=0;
+			const bool Wet=(!FloorHeight(Top,Ground) || Ground<Top.Z) && Bottom.Z<-240;
+			const double Length=FVector::Dist(Top,Bottom);
+			const float Width=Rng.FRandRange(240,540);
+			// Stable slots keep per-instance animation phases fixed across cell crossings.
+			const int32 Slot=2*((Cell.X%7+7)%7+7*((Cell.Y%7+7)%7));
 			for (int32 Side=0;Side<2;++Side)
 			{
-				const FVector Ref=Side==0?FVector(1,0,0):FVector(0,1,0);
-				const FVector Right=(Ref-Axis*FVector::DotProduct(Ref,Axis)).GetSafeNormal();
-				const FQuat Rot=FRotationMatrix::MakeFromXY(Right,Axis).ToQuat();
-				Cards.Add(FTransform(Rot,(Top+Bottom)*.5,
-					bWet?FVector(Width/100.0f,Length/100.0f,1):FVector::ZeroVector));
+				const FQuat Rot=FRotationMatrix::MakeFromXY(Side==0?Right:Across,Axis).ToQuat();
+				Cards[Slot+Side]=FTransform(Rot,(Top+Bottom)*.5,
+					Wet?FVector(Width*.01,Length*.01,1):FVector::ZeroVector);
 			}
 		}
 	Rays->BatchUpdateInstancesTransforms(0,Cards,true,true,true);
@@ -406,7 +434,7 @@ void AShelfLife::UpdateLight(float Daylight, float Depth, bool bSubmerged)
 {
 	const float Fade=1.0f-FMath::SmoothStep(22.0f,48.0f,Depth);
 	const float Immersion=FMath::SmoothStep(0.3f,2.0f,Depth);
-	const float Strength=FMath::Clamp(RayStrength,0.0f,0.42f)*Daylight*Fade*Immersion*(0.95f+0.05f*FMath::Sin(SimTime*.72f));
+	const float Strength=FMath::Clamp(RayStrength,0.0f,0.42f)*Daylight*Fade*Immersion;
 	if (RayMID)
 	{
 		RayMID->SetScalarParameterValue(TEXT("RayStrength"),Strength);
@@ -435,7 +463,16 @@ void AShelfLife::Tick(float DeltaSeconds)
 		UpdateMarineSnow(Observer,false);
 		return;
 	}
-	UpdateRayField(Observer);
+	if (RayMID && Rays && Rays->IsVisible())
+	{
+		const float Elev=FMath::DegreesToRadians(Ship?Ship->GetSunElevationDeg():64.0f);
+		const float Yaw=FMath::DegreesToRadians(Ship?Ship->GetSunYawDeg():-35.0f);
+		const float SinWater=FMath::Cos(Elev)/1.333f;
+		const float Slope=SinWater/FMath::Sqrt(1.0f-SinWater*SinWater);
+		const float Chop=Ship?FMath::SmoothStep(.25f,5.0f,Ship->GetEstimatedWaveHeightMeters()):.15f;
+		RayMID->SetScalarParameterValue(TEXT("RayChop"),Chop);
+		UpdateRayField(Observer,FVector2D(Slope*FMath::Cos(Yaw),Slope*FMath::Sin(Yaw)));
+	}
 	constexpr float Step=.10f;
 	Accumulator+=FMath::Min(DeltaSeconds,.25f);
 	if (Accumulator>=Step)

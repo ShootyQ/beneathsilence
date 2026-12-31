@@ -3,14 +3,12 @@ Run from Tools > Execute Python Script with the C++ editor module rebuilt.
 No coral, terrain regeneration, native volumetric fog, or config changes.
 """
 from pathlib import Path
-import math
 import sys
 import unreal
 
 PROJECT = Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir()))
 sys.path.insert(0,str(PROJECT/"Tools"/"UE5"))
 from setup_phase3_seabed import import_asset, MAP, TAG
-from seabed_geometry import png
 from fish_visuals import material_for
 from water_optics import create as create_water_optics
 
@@ -25,33 +23,9 @@ NAMES=(
 def log(s):
     unreal.log("[ShelfLife] "+str(s))
 
-def beam_texture(folder):
-    """A non-repeating soft sheet: feathered sides, fading start and end."""
-    n=256
-    pixels=bytearray()
-    for j in range(n):
-        v=j/(n-1)
-        end=math.sin(math.pi*v)**0.60
-        for i in range(n):
-            u=i/(n-1)
-            width=0.16+0.25*v
-            center=0.5+0.035*math.sin(v*8)
-            x=(u-center)/width
-            side=math.exp(-x*x*2.0)
-            # Force exactly black borders and break up an otherwise uniform shaft.
-            edge=min(1.0, u*14,(1-u)*14)
-            breakup=0.84+0.16*math.sin(u*32+v*7)**2
-            value=round(255*end*side*edge*breakup)
-            pixels.extend((value,value,value))
-    path=folder/"T_SunRayFeather.png"
-    png(path,n,bytes(pixels))
-    return path
-
 def sun_material(folder):
-    tex=import_asset(beam_texture(folder),DEST+"/Lighting",unreal.Texture2D)
-    tex.set_editor_property("srgb",False)
-    unreal.EditorAssetLibrary.save_loaded_asset(tex)
-    name="M_TropicalSunRay"
+    # Shader-generated feathering keeps all animation independent of CPU tick rate.
+    name="M_LivingSunRay"
     path=DEST+"/Lighting/"+name
     assets=unreal.EditorAssetLibrary
     mat=assets.load_asset(path) if assets.does_asset_exist(path) else None
@@ -73,31 +47,46 @@ def sun_material(folder):
     def wire(a,output,b,input_name):
         if not edit.connect_material_expressions(a,output,b,input_name):
             raise RuntimeError("Cannot connect ray graph "+input_name)
-    sample=node(unreal.MaterialExpressionTextureSample,-900,0)
-    sample.set_editor_property("texture",tex)
-    sample.set_editor_property("sampler_type",unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
-    strength=node(unreal.MaterialExpressionScalarParameter,-900,300)
-    strength.set_editor_property("parameter_name","RayStrength")
-    strength.set_editor_property("default_value",0.0)
-    mult=node(unreal.MaterialExpressionMultiply,-600,0)
-    wire(sample,"R",mult,"A")
-    wire(strength,"",mult,"B")
-    tint=node(unreal.MaterialExpressionConstant3Vector,-600,300)
-    tint.set_editor_property("constant",unreal.LinearColor(0.82,0.97,1.0,1.0))
-    pixel_depth=node(unreal.MaterialExpressionPixelDepth,-1250,550)
-    distance=node(unreal.MaterialExpressionCustom,-900,550)
-    distance.set_editor_property("output_type",unreal.CustomMaterialOutputType.CMOT_FLOAT1)
-    arg=unreal.CustomInput()
-    arg.set_editor_property("input_name","D")
-    distance.set_editor_property("inputs",[arg])
-    distance.set_editor_property("code","return smoothstep(120.0,450.0,D)*(1.0-smoothstep(1900.0,3200.0,D));")
-    wire(pixel_depth,"",distance,"D")
-    feather=node(unreal.MaterialExpressionMultiply,-430,100)
-    wire(mult,"",feather,"A")
-    wire(distance,"",feather,"B")
-    tinted=node(unreal.MaterialExpressionMultiply,-300,0)
-    wire(feather,"",tinted,"A")
-    wire(tint,"",tinted,"B")
+    def param(name,y):
+        n=node(unreal.MaterialExpressionScalarParameter,-1100,y)
+        n.set_editor_property("parameter_name",name)
+        n.set_editor_property("default_value",0.0)
+        return n
+    sources=[
+        ("BeamUV",node(unreal.MaterialExpressionTextureCoordinate,-1100,-200)),
+        ("BeamDepth",node(unreal.MaterialExpressionPixelDepth,-1100,0)),
+        ("BeamTime",node(unreal.MaterialExpressionTime,-1100,180)),
+        ("BeamSeed",node(unreal.MaterialExpressionPerInstanceRandom,-1100,350)),
+        ("BeamGain",param("RayStrength",520)),
+        ("BeamChop",param("RayChop",720))]
+    tinted=node(unreal.MaterialExpressionCustom,-500,20)
+    args=[]
+    for name,src in sources:
+        arg=unreal.CustomInput()
+        arg.set_editor_property("input_name",name)
+        args.append(arg)
+    tinted.set_editor_property("inputs",args)
+    tinted.set_editor_property("output_type",unreal.CustomMaterialOutputType.CMOT_FLOAT3)
+    tinted.set_editor_property("code","""
+float v=saturate(BeamUV.y);
+float chop=saturate(BeamChop);
+float phase=BeamSeed*6.2831853;
+float t=BeamTime*(.47+.29*BeamSeed)+phase;
+float drift=sin(t+v*3.1)*.038+sin(1.83*t-v*5.7)*(.012+.017*chop);
+float width=(.15+.1*v)*(.94+.14*sin(t*.82+phase+v*2.2));
+float x=(BeamUV.x-.5-drift)/width;
+float core=exp(-2.8*x*x);
+float haze=exp(-.83*x*x);
+float streaks=.84+.16*sin(15.0*x+v*3.0+t*1.4);
+float pulse=.82+.13*sin(t*1.14)+.05*sin(2.31*t+phase);
+float border=smoothstep(0.0,.10,min(BeamUV.x,1.0-BeamUV.x));
+float ends=smoothstep(0.0,.14,v)*(1.0-smoothstep(.65,1.0,v));
+float rangeFade=smoothstep(160.0,420.0,BeamDepth)*(1.0-smoothstep(1450.0,2300.0,BeamDepth));
+float strength=BeamGain*pulse*ends*border*rangeFade*(1.0-.44*chop);
+return strength*(.72*core*streaks+.28*haze)*float3(.89,.99,1.0);
+""")
+    for name,src in sources:
+        wire(src,"",tinted,name)
     opacity=node(unreal.MaterialExpressionConstant,-300,300)
     opacity.set_editor_property("r",1.0)
     if not edit.connect_material_property(tinted,"",unreal.MaterialProperty.MP_EMISSIVE_COLOR):
