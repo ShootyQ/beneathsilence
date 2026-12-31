@@ -28,6 +28,19 @@ def diffuse_path(obj):
             return image
     raise RuntimeError("No map_Kd in "+str(mtl))
 
+def enable_distance_fade(mat):
+    # Masked temporal dither preserves original opaque color close up.
+    mat.set_editor_property("blend_mode",unreal.BlendMode.BLEND_MASKED)
+    mat.set_editor_property("dither_opacity_mask",True)
+    mat.set_editor_property("dithered_lod_transition",True)
+    edit=unreal.MaterialEditingLibrary
+    fade=edit.create_material_expression(mat,unreal.MaterialExpressionPerInstanceFadeAmount,-400,600)
+    if not edit.connect_material_property(fade,"",unreal.MaterialProperty.MP_OPACITY_MASK):
+        raise RuntimeError("Could not connect coral distance fade: "+mat.get_name())
+    edit.recompile_material(mat)
+    if not unreal.EditorAssetLibrary.save_loaded_asset(mat):
+        raise RuntimeError("Could not save distance fade: "+mat.get_name())
+
 def make_material(name, obj):
     image=diffuse_path(obj)
     assets=unreal.EditorAssetLibrary
@@ -74,6 +87,7 @@ def make_material(name, obj):
     if not assets.save_loaded_asset(mat):
         raise RuntimeError("Could not save "+path)
     unreal.log("[CoralTexture] "+name+" uses "+tex.get_path_name()+" (UV0, instanced shader enabled)")
+    enable_distance_fade(mat)
     return mat
 
 def bind_material(mesh,mat):

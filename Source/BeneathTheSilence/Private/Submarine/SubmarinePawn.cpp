@@ -186,6 +186,15 @@ void ASubmarinePawn::BeginPlay()
 	}
 
 	LoadCockpitAssets();
+	if (UMaterialInterface* Optics=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Assets/Seabed/M_UnderwaterDistanceOptics.M_UnderwaterDistanceOptics")))
+	{
+		WaterOpticsMaterial=UMaterialInstanceDynamic::Create(Optics,this);
+		if (WaterOpticsMaterial && PilotCamera)
+		{
+			WaterOpticsMaterial->SetScalarParameterValue(TEXT("WaterStrength"),0.0f);
+			PilotCamera->PostProcessSettings.AddBlendable(WaterOpticsMaterial.Get(),1.0f);
+		}
+	}
 	HeadingDeg = GetActorRotation().Yaw;
 	RegisterInputContext();
 }
@@ -194,6 +203,7 @@ void ASubmarinePawn::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	SetUnderwaterVolumetricGuard(false);
 	if (ShelfMaterial) ShelfMaterial->SetScalarParameterValue(TEXT("ShelfDaylight"), 0.0f);
+	if (WaterOpticsMaterial) WaterOpticsMaterial->SetScalarParameterValue(TEXT("WaterStrength"),0.0f);
 	ClearSediment();
 	Super::EndPlay(EndPlayReason);
 }
@@ -330,6 +340,7 @@ void ASubmarinePawn::RequestRecoverToShip()
 	VelocityMS = FVector::ZeroVector;
 	if (ShallowSunFill) ShallowSunFill->SetVisibility(false);
 	if (ShelfMaterial) ShelfMaterial->SetScalarParameterValue(TEXT("ShelfDaylight"), 0.0f);
+	if (WaterOpticsMaterial) WaterOpticsMaterial->SetScalarParameterValue(TEXT("WaterStrength"),0.0f);
 
 	if (CabinAmbienceAudio)
 	{
@@ -1034,6 +1045,12 @@ void ASubmarinePawn::UpdateUnderwaterOpticsAndAudio(float DeltaTime)
 		Daylight *= FMath::Lerp(0.45f, 1.0f, FMath::SmoothStep(2.0f, 24.0f, Ship->GetSunElevationDeg()));
 	}
 	UpdateShallowSunFill(LastWaterSurfaceZCm, Daylight);
+	if (WaterOpticsMaterial)
+	{
+		WaterOpticsMaterial->SetScalarParameterValue(TEXT("WaterStrength"),bUnderwaterNow?Immersion:0.0f);
+		WaterOpticsMaterial->SetScalarParameterValue(TEXT("WaterDaylight"),Daylight);
+		WaterOpticsMaterial->SetScalarParameterValue(TEXT("WaterDepth"),CurrentDepthM);
+	}
 	if (ShelfMaterial)
 	{
 		const float CameraDepthFade = 1.0f - FMath::SmoothStep(22.0f, 75.0f, CurrentDepthM);
@@ -1065,7 +1082,7 @@ void ASubmarinePawn::UpdateUnderwaterOpticsAndAudio(float DeltaTime)
 				FLinearColor(0.032f, 0.24f, 0.29f), Daylight);
 			const FLinearColor DeepAbyssBlue(0.004f, 0.012f, 0.027f);
 			const FLinearColor UnderwaterFogColor = FMath::Lerp(ShallowTurquoise, DeepAbyssBlue, DepthT);
-			const float ShallowDensity = FMath::Lerp(0.065f, 0.038f, Daylight);
+			const float ShallowDensity = WaterOpticsMaterial ? FMath::Lerp(0.025f,0.012f,Daylight) : FMath::Lerp(0.065f,0.038f,Daylight);
 			const float UnderwaterDensity = FMath::Lerp(ShallowDensity, 0.085f, DepthT);
 
 			for (TActorIterator<AExponentialHeightFog> It(World); It; ++It)

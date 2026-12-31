@@ -316,6 +316,8 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> ShelfMaterial;
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> WaterOpticsMaterial;
 
 	// Launch animation state
 	bool bLaunching = false;

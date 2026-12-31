@@ -23,8 +23,8 @@ public:
 	UPROPERTY(EditAnywhere, Category="Coral", meta=(ClampMin="0.25",ClampMax="2"))
 	float ColonyDensity = 1.35f;
 
-	UPROPERTY(EditAnywhere, Category="Coral", meta=(ClampMin="2000",ClampMax="16000"))
-	int32 CullDistanceCm = 8000;
+	UPROPERTY(EditAnywhere, Category="Coral", meta=(ClampMin="2000",ClampMax="30000"))
+	int32 CullDistanceCm = 22000;
 
 protected:
 	virtual void BeginPlay() override;

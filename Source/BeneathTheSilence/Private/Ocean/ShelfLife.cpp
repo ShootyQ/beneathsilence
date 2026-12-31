@@ -128,6 +128,9 @@ void AShelfLife::BeginPlay()
 	BuildRays();
 	BuildMarineSnow();
 	Simulate(0,FVector::ZeroVector,false);
+	PreviousTransforms=BatchTransforms;
+	DisplayTransforms=BatchTransforms;
+	RenderFish(1.0f);
 }
 
 void AShelfLife::BuildSchools()
@@ -147,9 +150,11 @@ void AShelfLife::BuildSchools()
 		Batch->SetStaticMesh(Mesh);
 		Batch->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		Batch->SetGenerateOverlapEvents(false);
+		Batch->SetCanEverAffectNavigation(false);
 		Batch->SetCastShadow(false);
 		Batch->SetLightingChannels(true,false,true);
 		Batch->SetCullDistances(9000,14000);
+		Batch->SetBoundsScale(1.25f);
 		Batch->RegisterComponent();
 		Batches[S]=Batch;
 		const FVector Size=Mesh->GetBoundingBox().GetSize();
@@ -206,17 +211,21 @@ void AShelfLife::BuildRays()
 	Rays->SetStaticMesh(Plane);
 	Rays->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Rays->SetCastShadow(false);
-	Rays->SetCullDistances(6500,9500);
+	Rays->SetCullDistances(11000,16000);
 	Rays->RegisterComponent();
 	RayMID=Rays->CreateDynamicMaterialInstance(0,SunRayMaterial.Get());
 	FRandomStream Rng(6029);
 	// Crossed feathered light sheets, world-anchored. Not real fog lights;
 	// additive intensity is bounded and disabled above water and at night.
-	for (int32 H=0;H<HabitatCenters.Num();++H)
+	TArray<FVector> RayHomes=HabitatCenters;
+	RayHomes.Append(FishReefHomes);
+	for (int32 H=0;H<RayHomes.Num();++H)
 	{
-		for (int32 I=0; I<(H<4?5:3); ++I)
+		const int32 Count=H<4?5:(H<HabitatCenters.Num()?3:2);
+		for (int32 I=0; I<Count; ++I)
 		{
-			const FVector Top=HabitatCenters[H]+FVector(Rng.FRandRange(-1300,1300),Rng.FRandRange(-1300,1300),-140);
+			FVector Top=RayHomes[H]+FVector(Rng.FRandRange(-1300,1300),Rng.FRandRange(-1300,1300),0);
+			Top.Z=-140;
 			FVector Bottom=Top+FVector(420,-280,-2000);
 			float Z=0;
 			if (!FloorHeight(Bottom,Z) || Z>-450 || Z<-4500) continue;
@@ -304,7 +313,8 @@ void AShelfLife::Simulate(float Dt, const FVector& Observer, bool bSubmerged)
 		}
 		Group.Angle=FMath::Fmod(Group.Angle+Dt*Group.Speed/FMath::Max(Group.Radius,100.0f),static_cast<float>(TWO_PI));
 		const float Angle=Group.Angle;
-		const FVector Tangent(-FMath::Sin(Angle),FMath::Cos(Angle),0);
+		const FVector Tangent(-FMath::Sin(Angle),.75f*FMath::Cos(Angle),0);
+		
 		FVector Target=Group.Home+FVector(FMath::Cos(Angle)*Group.Radius,FMath::Sin(Angle)*Group.Radius*.75f,0);
 		FVector Avoid=FVector::ZeroVector;
 		if (Group.Species<6)
@@ -345,14 +355,25 @@ void AShelfLife::Simulate(float Dt, const FVector& Observer, bool bSubmerged)
 			if (LocalGround > -220) { P=Group.Center; LocalGround=static_cast<float>(Group.Center.Z)-Group.Altitude; }
 			P.Z=FMath::Clamp(P.Z,FMath::Min(static_cast<double>(LocalGround+45.0f),-170.0),-170.0);
 			FRotator Rot=Swim;
-			Rot.Yaw+=MeshYawOffsets[Group.Species]+Wiggle*(Group.Species>=6?3.0f:6.0f);
-			Rot.Roll=Wiggle*2.5f;
+			Rot.Yaw+=MeshYawOffsets[Group.Species]+Wiggle*1.5f;
+			Rot.Roll=Wiggle*1.0f;
 			BatchTransforms[Group.Species][WriteIndex[Group.Species]++]=FTransform(Rot,P,FVector(Fish.Scale));
 		}
 	}
+	}
+
+void AShelfLife::RenderFish(float Alpha)
+{
+	// Terrain and school AI run at 10 Hz. Interpolate positions and rotations
+	// every rendered frame instead of presenting discrete simulation steps.
 	for (int32 S=0; S<SpeciesCount; ++S)
-		if (Batches[S] && BatchTransforms[S].Num()>0)
-			Batches[S]->BatchUpdateInstancesTransforms(0,BatchTransforms[S],true,true,true);
+	{
+		if (!Batches[S] || BatchTransforms[S].IsEmpty()) continue;
+		auto& Display=DisplayTransforms[S];
+		for (int32 I=0;I<Display.Num();++I)
+			Display[I].Blend(PreviousTransforms[S][I],BatchTransforms[S][I],Alpha);
+		Batches[S]->BatchUpdateInstancesTransforms(0,Display,true,true,false);
+	}
 }
 
 void AShelfLife::UpdateLight(float Daylight, float Depth, bool bSubmerged)
@@ -366,7 +387,7 @@ void AShelfLife::UpdateLight(float Daylight, float Depth, bool bSubmerged)
 		Rays->SetVisibility(bSubmerged && Strength>.002f);
 	}
 	if (FishDaylight)
-		FishDaylight->SetIntensity(bSubmerged ? 7.0f*Daylight*Fade*Immersion : 0.0f);
+		FishDaylight->SetIntensity(bSubmerged ? 10.0f*Daylight*Fade*Immersion : 0.0f);
 }
 
 void AShelfLife::Tick(float DeltaSeconds)
@@ -379,13 +400,23 @@ void AShelfLife::Tick(float DeltaSeconds)
 	const float Depth=Sub?Sub->GetDepthMeters():0.0f;
 	const bool bSubmerged=Sub && Depth>.35f;
 	UpdateLight(MoodLight(Ship),Depth,bSubmerged);
-	Accumulator+=FMath::Min(DeltaSeconds,.12f);
-	if (Accumulator>=.0667f)
+	const FVector Observer=Pawn?Pawn->GetActorLocation():FVector::ZeroVector;
+	if (!bSubmerged)
 	{
-		const float Dt=FMath::Min(Accumulator,.10f);
-		Accumulator=0.0f;
-		const FVector Observer=Pawn?Pawn->GetActorLocation():FVector::ZeroVector;
-		Simulate(Dt,Observer,bSubmerged);
-		UpdateMarineSnow(Observer,bSubmerged);
+		UpdateMarineSnow(Observer,false);
+		return;
 	}
+	constexpr float Step=.10f;
+	Accumulator+=FMath::Min(DeltaSeconds,.25f);
+	if (Accumulator>=Step)
+	{
+		// Use the currently displayed transforms as the next interpolation
+		// start, avoiding discontinuities even on a slow/stuttering frame.
+		PreviousTransforms=DisplayTransforms;
+		const float Dt=Accumulator;
+		Accumulator=0;
+		Simulate(Dt,Observer,true);
+		UpdateMarineSnow(Observer,true);
+	}
+	RenderFish(FMath::Clamp(Accumulator/Step,0.0f,1.0f));
 }

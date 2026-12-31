@@ -58,7 +58,7 @@ def install():
     budget=11000 if reliable else 5500
     manager.set_editor_property("max_instances",budget)
     manager.set_editor_property("colony_density",1.35)
-    manager.set_editor_property("cull_distance_cm",8500)
+    manager.set_editor_property("cull_distance_cm",22000)
     if not unreal.get_editor_subsystem(unreal.LevelEditorSubsystem).save_current_level():
         raise RuntimeError("Level save failed; save manually.")
     unreal.log("[ReefImmersion] Sand refreshed on "+str(len(floors))+" existing tiles; coral budget "+str(budget)+". Play after shaders compile.")

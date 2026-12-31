@@ -29,7 +29,7 @@ public:
 	TObjectPtr<UMaterialInterface> SunRayMaterial;
 
 	UPROPERTY(EditAnywhere, Category="Shelf Life", meta=(ClampMin="0.0", ClampMax="0.25"))
-	float RayStrength = 0.12f;
+	float RayStrength = 0.18f;
 
 protected:
 	virtual void BeginPlay() override;
@@ -71,6 +71,8 @@ private:
 	TArray<FVector> FishReefHomes;
 	TArray<FSchool> Schools;
 	TArray<TArray<FTransform>> BatchTransforms;
+	TArray<TArray<FTransform>> PreviousTransforms;
+	TArray<TArray<FTransform>> DisplayTransforms;
 	TArray<float> MeshYawOffsets;
 	float SimTime = 0.0f;
 	float Accumulator = 0.0f;
@@ -81,5 +83,6 @@ private:
 	void BuildMarineSnow();
 	void UpdateMarineSnow(const FVector& Observer, bool bSubmerged);
 	void Simulate(float Dt, const FVector& Observer, bool bSubmerged);
+	void RenderFish(float Alpha);
 	void UpdateLight(float Daylight, float Depth, bool bSubmerged);
 };

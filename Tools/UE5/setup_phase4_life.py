@@ -11,6 +11,8 @@ PROJECT = Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_d
 sys.path.insert(0,str(PROJECT/"Tools"/"UE5"))
 from setup_phase3_seabed import import_asset, MAP, TAG
 from seabed_geometry import png
+from fish_visuals import material_for
+from water_optics import create as create_water_optics
 
 DEST="/Game/Assets/ShelfLife"
 LIFE_TAG="BeneathShelfLife"
@@ -111,10 +113,11 @@ def install_life():
     if not cls:
         raise RuntimeError("ShelfLife C++ class unavailable. Close Unreal and rebuild the editor first.")
     meshes=[]
-    for name in NAMES:
+    for index,name in enumerate(NAMES):
         path=PROJECT/"RawAssets"/"Models"/"Fish"/(name+".glb")
         mesh=import_asset(path,DEST+"/Fish/"+name,unreal.StaticMesh)
         log("Imported "+name+" bounds "+str(mesh.get_bounding_box()))
+        material_for(name,mesh,path,PROJECT/"Saved"/"FishSwimBuild",index)
         meshes.append(mesh)
     folder=PROJECT/"Saved"/"ShelfLifeBuild"
     folder.mkdir(parents=True,exist_ok=True)
@@ -123,6 +126,7 @@ def install_life():
         rays=sun_material(folder)
     except Exception as exc:
         unreal.log_warning("[ShelfLife] sunlight material not created; fish will still work: "+str(exc))
+    create_water_optics()
     previous=[a for a in actors if LIFE_TAG in [str(t) for t in a.tags]]
     actor=actor_sub.spawn_actor_from_class(cls,unreal.Vector(0,0,0),unreal.Rotator(0,0,0))
     if not actor:
@@ -131,6 +135,7 @@ def install_life():
         actor.set_actor_label("Shelf Life - Fish Schools and Sunlight")
         actor.set_editor_property("tags",[LIFE_TAG])
         actor.set_editor_property("fish_meshes",meshes)
+        actor.set_editor_property("ray_strength",.18)
         if rays:
             actor.set_editor_property("sun_ray_material",rays)
     except Exception:

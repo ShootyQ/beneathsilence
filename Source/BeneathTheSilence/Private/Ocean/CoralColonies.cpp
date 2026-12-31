@@ -235,7 +235,7 @@ void ACoralColonies::BeginPlay()
 		Batch->SetCanEverAffectNavigation(false);
 		Batch->SetCastShadow(false);
 		Batch->SetLightingChannels(true,false,true);
-		Batch->SetCullDistances(FMath::RoundToInt(CullDistanceCm*.75f),CullDistanceCm);
+		Batch->SetCullDistances(FMath::RoundToInt(CullDistanceCm*.65f),CullDistanceCm);
 		Batch->RegisterComponent();
 		Batch->AddInstances(Transforms[S],false,true,false);
 		Batches[S]=Batch;
