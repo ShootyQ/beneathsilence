@@ -1058,6 +1058,17 @@ void ASubmarinePawn::UpdateUnderwaterOpticsAndAudio(float DeltaTime)
 		WaterOpticsMaterial->SetScalarParameterValue(TEXT("WaterStrength"),bUnderwaterNow?Immersion:0.0f);
 		WaterOpticsMaterial->SetScalarParameterValue(TEXT("WaterDaylight"),Daylight);
 		WaterOpticsMaterial->SetScalarParameterValue(TEXT("WaterDepth"),CurrentDepthM);
+		if (const AResearchShip* SunShip = MotherShip.Get())
+		{
+			// Horizontal travel per metre below sea level after refraction.
+			const float Elevation = FMath::DegreesToRadians(SunShip->GetSunElevationDeg());
+			const float Yaw = FMath::DegreesToRadians(SunShip->GetSunYawDeg());
+			const float SinWater = FMath::Cos(Elevation) / 1.333f;
+			const float Slope = SinWater / FMath::Sqrt(1.0f - SinWater * SinWater);
+			const float Chop = FMath::SmoothStep(.25f, 5.0f, SunShip->GetEstimatedWaveHeightMeters());
+			WaterOpticsMaterial->SetVectorParameterValue(TEXT("SunProjection"),
+				FLinearColor(Slope * FMath::Cos(Yaw), Slope * FMath::Sin(Yaw), Chop, 1.0f));
+		}
 	}
 	if (ShelfMaterial)
 	{

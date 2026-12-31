@@ -1,4 +1,4 @@
-"""Phase 5.6: repair fish and extend coral visibility in the existing level."""
+"""Phase 5.8.1: install shared caustics and tropical visuals in the existing level."""
 from pathlib import Path
 import sys
 import unreal
@@ -35,7 +35,7 @@ def install():
     sand_folder=PROJECT/"Saved"/"NaturalSandBuild"
     if not all((sand_folder/n).is_file() for n in ("natural_sand_color.png","natural_sand_normal.png")):
         make_maps(sand_folder)
-    sand=create_shelf_material(sand_folder,name="M_Archipelago_TropicalSand",archipelago=True,natural=True)
+    sand=create_shelf_material(sand_folder,name="M_Archipelago_SharedSunSand",archipelago=True,natural=True,shared_caustics=True)
     for floor in actors:
         if TAG in [str(t) for t in floor.tags]:
             floor.static_mesh_component.set_material(0,sand)
@@ -63,7 +63,7 @@ def install():
     life.set_editor_property("ray_strength",.34)
     if not unreal.get_editor_subsystem(unreal.LevelEditorSubsystem).save_current_level():
         raise RuntimeError("Level save failed; save manually.")
-    unreal.log("[UnderwaterVisuals] Tropical optics, sands, sun shafts and eight fish updated, "+str(len(seen))+" coral shaders, 220m draw distance, camera depth optics saved. Wait for shader compilation before Play.")
+    unreal.log("[UnderwaterVisuals] Shared caustics, tropical optics, sands, sun shafts and eight fish updated, "+str(len(seen))+" coral shaders, 220m draw distance, camera depth optics saved. Wait for shader compilation before Play.")
 
 if __name__=="__main__":
     install()

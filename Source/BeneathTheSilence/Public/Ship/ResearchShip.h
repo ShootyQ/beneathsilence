@@ -143,6 +143,7 @@ public:
 	EOceanMoodPreset GetOceanMood() const { return CurrentMood; }
 	float GetFogDensity() const { return CurrentFogDensity; }
 	float GetSunElevationDeg() const { return CurrentSunElevationDeg; }
+	float GetSunYawDeg() const { return CurrentSunYawDeg; }
 	float GetVesselMassTonnes() const { return VesselMassTonnes; }
 	float GetKeelStability() const { return KeelStability; }
 	float GetWaterlineOffsetCm() const { return WaterlineOffsetCm; }

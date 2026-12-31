@@ -15,7 +15,7 @@ from setup_phase3_seabed import import_asset, MAP, DEST, TAG
 def log(message):
     unreal.log("[ShelfLight] " + str(message))
 
-def create_shelf_material(folder, name="M_SunlitSand_TransmittedDaylight", archipelago=False, natural=False):
+def create_shelf_material(folder, name="M_SunlitSand_TransmittedDaylight", archipelago=False, natural=False, shared_caustics=False):
     # Independent asset; the original PBR material is preserved for rollback.
     color = import_asset(folder / ("natural_sand_color.png" if natural else "shelf_sand_color.png"), DEST+"/LightTextures", unreal.Texture2D)
     normal = import_asset(folder / ("natural_sand_normal.png" if natural else "shelf_sand_normal.png"), DEST+"/LightTextures", unreal.Texture2D)
@@ -83,58 +83,59 @@ def create_shelf_material(folder, name="M_SunlitSand_TransmittedDaylight", archi
     # Two counter-moving caustic textures break up the obvious repeating pattern.
     color_source = macro_color if natural else base
     color_output = "" if natural else "RGB"
-    try:
-        raw_caustics=Path(PROJECT)/"RawAssets"/"Textures"/"Seafloor"/"caustics.png"
-        caustics=import_asset(raw_caustics, DEST+"/LightTextures", unreal.Texture2D)
-        caustics.set_editor_property("srgb",False)
-        unreal.EditorAssetLibrary.save_loaded_asset(caustics)
-        samplers=[]
-        for i,(sx,sy) in enumerate(((0.035,0.017),(-0.023,0.028))):
-            panner=node(unreal.MaterialExpressionPanner,-1500,-350-i*300)
-            panner.set_editor_property("speed_x",sx)
-            panner.set_editor_property("speed_y",sy)
+    if not shared_caustics:
+        try:
+            raw_caustics=Path(PROJECT)/"RawAssets"/"Textures"/"Seafloor"/"caustics.png"
+            caustics=import_asset(raw_caustics, DEST+"/LightTextures", unreal.Texture2D)
+            caustics.set_editor_property("srgb",False)
+            unreal.EditorAssetLibrary.save_loaded_asset(caustics)
+            samplers=[]
+            for i,(sx,sy) in enumerate(((0.035,0.017),(-0.023,0.028))):
+                panner=node(unreal.MaterialExpressionPanner,-1500,-350-i*300)
+                panner.set_editor_property("speed_x",sx)
+                panner.set_editor_property("speed_y",sy)
+                if natural:
+                    pattern=node(unreal.MaterialExpressionTextureCoordinate,-1750,-350-i*300)
+                    pattern.set_editor_property("u_tiling",(0.71,1.13)[i])
+                    pattern.set_editor_property("v_tiling",(0.71,1.13)[i])
+                    wire(pattern,"",panner,"Coordinate")
+                tex=node(unreal.MaterialExpressionTextureSample,-1250,-350-i*300)
+                tex.set_editor_property("texture",caustics)
+                tex.set_editor_property("sampler_type",unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
+                wire(panner,"",tex,"UVs")
+                samplers.append(tex)
+            blend=node(unreal.MaterialExpressionAdd,-950,-380)
+            wire(samplers[0],"R",blend,"A")
+            wire(samplers[1],"R",blend,"B")
+            amplitude=node(unreal.MaterialExpressionMultiply,-730,-380)
+            amplitude.set_editor_property("const_b",0.55 if natural else 0.23)
+            wire(blend,"",amplitude,"A")
+            offset=node(unreal.MaterialExpressionAdd,-530,-380)
+            offset.set_editor_property("const_b",0.82 if natural else 0.92)
+            wire(amplitude,"",offset,"A")
+            caustic_mul=node(unreal.MaterialExpressionMultiply,-270,-180)
+            wire(color_source,color_output,caustic_mul,"A")
+            wire(offset,"",caustic_mul,"B")
             if natural:
-                pattern=node(unreal.MaterialExpressionTextureCoordinate,-1750,-350-i*300)
-                pattern.set_editor_property("u_tiling",(0.71,1.13)[i])
-                pattern.set_editor_property("v_tiling",(0.71,1.13)[i])
-                wire(pattern,"",panner,"Coordinate")
-            tex=node(unreal.MaterialExpressionTextureSample,-1250,-350-i*300)
-            tex.set_editor_property("texture",caustics)
-            tex.set_editor_property("sampler_type",unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
-            wire(panner,"",tex,"UVs")
-            samplers.append(tex)
-        blend=node(unreal.MaterialExpressionAdd,-950,-380)
-        wire(samplers[0],"R",blend,"A")
-        wire(samplers[1],"R",blend,"B")
-        amplitude=node(unreal.MaterialExpressionMultiply,-730,-380)
-        amplitude.set_editor_property("const_b",0.55 if natural else 0.23)
-        wire(blend,"",amplitude,"A")
-        offset=node(unreal.MaterialExpressionAdd,-530,-380)
-        offset.set_editor_property("const_b",0.82 if natural else 0.92)
-        wire(amplitude,"",offset,"A")
-        caustic_mul=node(unreal.MaterialExpressionMultiply,-270,-180)
-        wire(color_source,color_output,caustic_mul,"A")
-        wire(offset,"",caustic_mul,"B")
-        if natural:
-            wet_mask=node(unreal.MaterialExpressionComponentMask,-900,-1200)
-            for channel in ("r","g","b","a"):
-                wet_mask.set_editor_property(channel,channel=="b")
-            wire(world,"",wet_mask,"")
-            wet_scale=node(unreal.MaterialExpressionMultiply,-690,-1200)
-            wet_scale.set_editor_property("const_b",-0.01)
-            wire(wet_mask,"",wet_scale,"A")
-            wet_sat=node(unreal.MaterialExpressionSaturate,-470,-1200)
-            wire(wet_scale,"",wet_sat,"")
-            wet_mix=node(unreal.MaterialExpressionLinearInterpolate,-120,-180)
-            wire(color_source,color_output,wet_mix,"A")
-            wire(caustic_mul,"",wet_mix,"B")
-            wire(wet_sat,"",wet_mix,"Alpha")
-            color_source=wet_mix
-        else:
-            color_source=caustic_mul
-        color_output=""
-    except Exception as exc:
-        unreal.log_warning("[ShelfLight] Caustic graph unavailable, using plain sand: "+str(exc))
+                wet_mask=node(unreal.MaterialExpressionComponentMask,-900,-1200)
+                for channel in ("r","g","b","a"):
+                    wet_mask.set_editor_property(channel,channel=="b")
+                wire(world,"",wet_mask,"")
+                wet_scale=node(unreal.MaterialExpressionMultiply,-690,-1200)
+                wet_scale.set_editor_property("const_b",-0.01)
+                wire(wet_mask,"",wet_scale,"A")
+                wet_sat=node(unreal.MaterialExpressionSaturate,-470,-1200)
+                wire(wet_scale,"",wet_sat,"")
+                wet_mix=node(unreal.MaterialExpressionLinearInterpolate,-120,-180)
+                wire(color_source,color_output,wet_mix,"A")
+                wire(caustic_mul,"",wet_mix,"B")
+                wire(wet_sat,"",wet_mix,"Alpha")
+                color_source=wet_mix
+            else:
+                color_source=caustic_mul
+            color_output=""
+        except Exception as exc:
+            unreal.log_warning("[ShelfLight] Caustic graph unavailable, using plain sand: "+str(exc))
 
     # The strength is controlled by the submarine at runtime; zero in the
     # editor/on recovery/night. World depth also fades the contribution:
