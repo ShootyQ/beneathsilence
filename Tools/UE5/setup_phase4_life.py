@@ -25,7 +25,7 @@ def log(s):
 
 def sun_material(folder):
     # Shader-generated feathering keeps all animation independent of CPU tick rate.
-    name="M_LivingSunRay"
+    name="M_ShelfRays583"
     path=DEST+"/Lighting/"+name
     assets=unreal.EditorAssetLibrary
     mat=assets.load_asset(path) if assets.does_asset_exist(path) else None
@@ -80,9 +80,9 @@ float haze=exp(-.83*x*x);
 float streaks=.84+.16*sin(15.0*x+v*3.0+t*1.4);
 float pulse=.82+.13*sin(t*1.14)+.05*sin(2.31*t+phase);
 float border=smoothstep(0.0,.10,min(BeamUV.x,1.0-BeamUV.x));
-float ends=smoothstep(0.0,.14,v)*(1.0-smoothstep(.65,1.0,v));
-float rangeFade=smoothstep(160.0,420.0,BeamDepth)*(1.0-smoothstep(1450.0,2300.0,BeamDepth));
-float strength=BeamGain*pulse*ends*border*rangeFade*(1.0-.44*chop);
+float ends=smoothstep(0.0,.085,v)*(1.0-smoothstep(.80,1.0,v));
+float rangeFade=smoothstep(160.0,420.0,BeamDepth)*(1.0-smoothstep(1850.0,3000.0,BeamDepth));
+float strength=1.65*BeamGain*pulse*ends*border*rangeFade*(1.0-.44*chop);
 return strength*(.72*core*streaks+.28*haze)*float3(.89,.99,1.0);
 """)
     for name,src in sources:

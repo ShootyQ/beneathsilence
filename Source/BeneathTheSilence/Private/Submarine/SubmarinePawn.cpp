@@ -36,6 +36,10 @@
 
 namespace
 {
+	TAutoConsoleVariable<float> CVarSubMouseScale(TEXT("bts.MouseScale"),1.5f,
+		TEXT("Assisted RMB yaw and pitch multiplier. 1 restores original response."));
+	TAutoConsoleVariable<float> CVarSunDetail(TEXT("bts.SunDetail"),1.0f,
+		TEXT("Underwater caustics and shafts: 0 off, 1 normal, 2 amplified."));
 	// First-person camera positions inside Cockpit 07 v2 (UE cm: +X forward toward bow dome, +Z up)
 	const FVector FullCockpitEyeCm(-42.0f, 0.0f, 3.5f);
 	const FVector PanoramicEyeCm(26.0f, 0.0f, 6.0f);
@@ -186,13 +190,20 @@ void ASubmarinePawn::BeginPlay()
 	}
 
 	LoadCockpitAssets();
-	if (UMaterialInterface* Optics=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Assets/Seabed/M_UnderwaterDistanceOptics.M_UnderwaterDistanceOptics")))
+	UMaterialInterface* Optics=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Assets/Seabed/M_ShelfOptics583.M_ShelfOptics583"),nullptr,LOAD_NoWarn);
+	if (!Optics)
+	{
+		UE_LOG(LogTemp,Warning,TEXT("BTS583: New optics missing. Run setup_underwater_visuals.py outside Play."));
+		Optics=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Assets/Seabed/M_UnderwaterDistanceOptics.M_UnderwaterDistanceOptics"));
+	}
+	if (Optics)
 	{
 		WaterOpticsMaterial=UMaterialInstanceDynamic::Create(Optics,this);
 		if (WaterOpticsMaterial && PilotCamera)
 		{
 			WaterOpticsMaterial->SetScalarParameterValue(TEXT("WaterStrength"),0.0f);
 			PilotCamera->PostProcessSettings.AddBlendable(WaterOpticsMaterial.Get(),1.0f);
+			UE_LOG(LogTemp,Display,TEXT("BTS583: Camera %s, assisted mouse scale %.2f"),*Optics->GetName(),CVarSubMouseScale.GetValueOnGameThread());
 		}
 	}
 	HeadingDeg = GetActorRotation().Yaw;
@@ -493,8 +504,9 @@ void ASubmarinePawn::OnHeadLookInput(const FInputActionValue& Value)
 	if (bAssistedPiloting)
 	{
 		if (bLaunching || bAllStopLatched) return;
-		PendingMouseYawDeg += static_cast<float>(Look.X) * MouseDriveSensitivity;
-		TargetDrivePitchDeg = FMath::Clamp(TargetDrivePitchDeg + static_cast<float>(Look.Y) * MouseDriveSensitivity, -65.0f, 65.0f);
+		const float Sensitivity = MouseDriveSensitivity * FMath::Clamp(CVarSubMouseScale.GetValueOnGameThread(),.25f,4.0f);
+		PendingMouseYawDeg += static_cast<float>(Look.X) * Sensitivity;
+		TargetDrivePitchDeg = FMath::Clamp(TargetDrivePitchDeg + static_cast<float>(Look.Y) * Sensitivity, -65.0f, 65.0f);
 		return;
 	}
 	TargetHeadYawDeg = FMath::Clamp(TargetHeadYawDeg + Look.X * HeadLookSensitivity, -72.0f, 72.0f);
@@ -718,7 +730,7 @@ void ASubmarinePawn::UpdateSubmarinePhysics(float DeltaTime)
 	const float Thrust = bAllStopLatched ? 0.0f : (FMath::Abs(ForwardInputFrame) > 0.01f ? ForwardInputFrame : (bDriving ? 1.0f : 0.0f));
 	const float Vertical = bAllStopLatched ? 0.0f : VerticalInputFrame;
 	const float SpeedCap = MaxForwardSpeedMS * (bBoostHeld ? BoostMultiplier : 1.0f);
-	const float SteeringPitch = bAssistedPiloting ? FMath::FInterpTo(CurrentPitchDeg, TargetDrivePitchDeg, DeltaTime, 9.0f) : 0.0f;
+	const float SteeringPitch = bAssistedPiloting ? FMath::FInterpTo(CurrentPitchDeg, TargetDrivePitchDeg, DeltaTime, 13.0f) : 0.0f;
 	const FVector Direction = FRotator(SteeringPitch, HeadingDeg, 0.0f).Vector();
 	const FVector ThrustVel = Direction * (Thrust * SpeedCap);
 	const float TargetVerticalVel = FMath::Abs(Vertical) > 0.01f ? Vertical * MaxVerticalSpeedMS :
@@ -1058,6 +1070,7 @@ void ASubmarinePawn::UpdateUnderwaterOpticsAndAudio(float DeltaTime)
 		WaterOpticsMaterial->SetScalarParameterValue(TEXT("WaterStrength"),bUnderwaterNow?Immersion:0.0f);
 		WaterOpticsMaterial->SetScalarParameterValue(TEXT("WaterDaylight"),Daylight);
 		WaterOpticsMaterial->SetScalarParameterValue(TEXT("WaterDepth"),CurrentDepthM);
+		WaterOpticsMaterial->SetScalarParameterValue(TEXT("CausticGain"),FMath::Clamp(CVarSunDetail.GetValueOnGameThread(),0.0f,2.0f));
 		if (const AResearchShip* SunShip = MotherShip.Get())
 		{
 			// Horizontal travel per metre below sea level after refraction.

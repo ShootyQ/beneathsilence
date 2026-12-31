@@ -12,6 +12,7 @@
 #include "Engine/World.h"
 #include "Math/RotationMatrix.h"
 #include "EngineUtils.h"
+#include "HAL/IConsoleManager.h"
 #include "CollisionQueryParams.h"
 #include "GameFramework/PlayerController.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -217,7 +218,12 @@ void AShelfLife::BuildSchools()
 
 void AShelfLife::BuildRays()
 {
-	if (!SunRayMaterial) return;
+	if (!SunRayMaterial)
+	{
+		UE_LOG(LogTemp,Warning,TEXT("BTS583: Missing ray material. Run setup_underwater_visuals.py."));
+		return;
+	}
+	UE_LOG(LogTemp,Display,TEXT("BTS583: Shafts %s"),*SunRayMaterial->GetName());
 	UStaticMesh* Plane=LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Plane.Plane"));
 	if (!Plane) return;
 	Rays=NewObject<UInstancedStaticMeshComponent>(this);
@@ -434,7 +440,9 @@ void AShelfLife::UpdateLight(float Daylight, float Depth, bool bSubmerged)
 {
 	const float Fade=1.0f-FMath::SmoothStep(22.0f,48.0f,Depth);
 	const float Immersion=FMath::SmoothStep(0.3f,2.0f,Depth);
-	const float Strength=FMath::Clamp(RayStrength,0.0f,0.42f)*Daylight*Fade*Immersion;
+	static IConsoleVariable* SunDetail=IConsoleManager::Get().FindConsoleVariable(TEXT("bts.SunDetail"));
+	const float Gain=SunDetail?FMath::Clamp(SunDetail->GetFloat(),0.0f,2.0f):1.0f;
+	const float Strength=FMath::Clamp(RayStrength,0.0f,0.42f)*Daylight*Fade*Immersion*Gain;
 	if (RayMID)
 	{
 		RayMID->SetScalarParameterValue(TEXT("RayStrength"),Strength);

@@ -3,7 +3,7 @@ import unreal
 
 def create():
     folder="/Game/Assets/Seabed"
-    name="M_UnderwaterDistanceOptics"
+    name="M_ShelfOptics583"
     assets=unreal.EditorAssetLibrary
     path=folder+"/"+name
     mat=assets.load_asset(path) if assets.does_asset_exist(path) else unreal.AssetToolsHelpers.get_asset_tools().create_asset(name,folder,unreal.Material,unreal.MaterialFactoryNew())
@@ -75,10 +75,10 @@ float3 lit=lerp(original,lifted,tropical*.72);
 float3 worldM=(WrappedPos.xyz-.5)*2048.0;
 float waterZ=-worldM.z;
 float rangeMask=1.0-smoothstep(27.0,62.0,metres);
-float sunMask=smoothstep(.45,1.65,waterZ)*(1.0-smoothstep(12.0,43.0,waterZ));
+float sunMask=smoothstep(.45,1.65,waterZ)*(1.0-smoothstep(22.0,46.0,waterZ));
 float sunlit=smoothstep(.25,.78,Day)*(1.0-smoothstep(22.0,52.0,DiveDepth));
 float weight=saturate(Strength)*sunlit*rangeMask*sunMask*smoothstep(.0,1.4,metres);
-weight*=smoothstep(.045,.27,luma)*saturate(RippleGain);
+weight*=smoothstep(.045,.27,luma)*clamp(RippleGain,0.0,2.0);
 float2 q=worldM.xy-waterZ*SunSlope.xy;
 float chop=saturate(SunSlope.z);
 float t=WaveClock;
@@ -88,11 +88,14 @@ float3 waves=sin(float3(dot(warped,float2(4.8,1.2)),dot(warped,float2(-1.7,5.1))
                         dot(warped,float2(3.1,-3.7)))+t*float3(.73,-.51,.37));
 float3 seams=abs(waves.xyz-waves.yzx);
 float edge=min(seams.x,min(seams.y,seams.z));
-float width=.075+.04*chop;
-float aa=min(.40,fwidth(edge));
-float network=(1.0-smoothstep(.01,width+aa,edge))*(1.0-smoothstep(.14,.40,aa));
-float glint=network*(.54-.20*chop)-.052;
-lit+=weight*glint*float3(1.0,.98,.84)*lit*(1.0-saturate(lit));
+float width=.145+.045*chop;
+float aa=min(.55,fwidth(edge));
+float network=(1.0-smoothstep(.01,width+aa,edge))*(1.0-smoothstep(.24,.55,aa));
+// Retain broad moving pools of light even when fine seams are subpixel.
+float pools=sin(dot(q,float2(.68,.37))+t*.42+.55*waves.x)
+           *cos(dot(q,float2(-.35,.71))-t*.31);
+float glint=network*(.87-.27*chop)-.09+.17*pools;
+lit+=clamp(weight*glint,-.65,.98)*float3(1.0,.98,.84)*lit*(1.0-saturate(lit));
 float3 underwater=lit*transmission+scatter*(1.0-transmission);
 return lerp(SceneRGB.rgb,underwater,saturate(Strength));
 """)
