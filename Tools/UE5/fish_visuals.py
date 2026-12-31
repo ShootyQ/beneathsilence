@@ -4,13 +4,13 @@ from fish_sources import color_source
 from setup_phase3_seabed import import_asset
 from coral_materials import bind_material
 
-DEST="/Game/Assets/ShelfLife/SwimMaterials"
+DEST="/Game/Assets/ShelfLife/SwimMaterials584"
 MOTION=((2.1,.12),(1.8,.12),(3.0,.15),(2.3,.12),(2.8,.10),(1.35,.08),(.65,.14),(1.1,.10))
 
 def material_for(name,mesh,source,folder,index,animate=True,assign=True):
     assets=unreal.EditorAssetLibrary
     mat_folder=DEST+"/"+name
-    mat_name="M_"+name+("_TropicalSwim" if animate else "_ColorOnly")
+    mat_name="M_"+name+("_TropicalSwim584" if animate else "_ColorOnly584")
     path=mat_folder+"/"+mat_name
     mat=assets.load_asset(path) if assets.does_asset_exist(path) else unreal.AssetToolsHelpers.get_asset_tools().create_asset(mat_name,mat_folder,unreal.Material,unreal.MaterialFactoryNew())
     if not mat: raise RuntimeError("Cannot create "+path)

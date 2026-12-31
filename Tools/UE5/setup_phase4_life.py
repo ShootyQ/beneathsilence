@@ -10,6 +10,7 @@ PROJECT = Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_d
 sys.path.insert(0,str(PROJECT/"Tools"/"UE5"))
 from setup_phase3_seabed import import_asset, MAP, TAG
 from fish_visuals import material_for
+from fish_sources import outward_copy
 from water_optics import create as create_water_optics
 
 DEST="/Game/Assets/ShelfLife"
@@ -116,7 +117,8 @@ def install_life():
     fallbacks=[]
     for index,name in enumerate(NAMES):
         path=PROJECT/"RawAssets"/"Models"/"Fish"/(name+".glb")
-        mesh=import_asset(path,DEST+"/Fish/"+name,unreal.StaticMesh)
+        geometry=outward_copy(path,PROJECT/"Saved"/"FishSwimBuild")
+        mesh=import_asset(geometry,DEST+("/Fish584/" if geometry!=path else "/Fish/")+name,unreal.StaticMesh)
         log("Imported "+name+" bounds "+str(mesh.get_bounding_box()))
         material_for(name,mesh,path,PROJECT/"Saved"/"FishSwimBuild",index)
         fallbacks.append(material_for(name,mesh,path,PROJECT/"Saved"/"FishSwimBuild",index,animate=False,assign=False))
