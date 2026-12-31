@@ -42,11 +42,19 @@ def create():
 // Attenuation is bounded in the post-tonemap buffer, not extra light/exposure.
 float metres=clamp((DepthCm.r-280.0)*0.01,0.0,200.0);
 float deep=smoothstep(18.0,95.0,DiveDepth);
-float3 extinction=lerp(float3(.058,.027,.019),float3(.16,.10,.075),deep);
+// More transparent tropical water: keep warm colors on nearby reefs,
+// with stronger blue absorption/scattering only as distance/depth increases.
+float3 extinction=lerp(float3(.032,.014,.009),float3(.16,.10,.075),deep);
 float3 transmission=exp(-extinction*metres);
 float daylight=saturate(Day)*(1.0-deep*0.97);
-float3 scatter=lerp(float3(.018,.047,.064),float3(.19,.43,.48),daylight);
-float3 underwater=SceneRGB.rgb*transmission+scatter*(1.0-transmission);
+float3 scatter=lerp(float3(.018,.047,.064),float3(.105,.56,.73),daylight);
+float3 original=max(SceneRGB.rgb,0.0);
+float3 lifted=pow(original,0.87);
+float luma=dot(lifted,float3(.2126,.7152,.0722));
+lifted=max(0.0,lerp(luma.xxx,lifted,1.14));
+float tropical=smoothstep(0.0,2.0,metres)*daylight;
+float3 lit=lerp(original,lifted,tropical*.72);
+float3 underwater=lit*transmission+scatter*(1.0-transmission);
 return lerp(SceneRGB.rgb,underwater,saturate(Strength));
 """)
     for src,out,inp in pairs:

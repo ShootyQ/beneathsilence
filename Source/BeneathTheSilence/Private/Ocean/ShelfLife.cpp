@@ -69,7 +69,7 @@ AShelfLife::AShelfLife()
 	FishDaylight->SetupAttachment(SceneRoot);
 	FishDaylight->SetMobility(EComponentMobility::Movable);
 	FishDaylight->SetRelativeRotation(FRotator(-62, -45, 0));
-	FishDaylight->SetLightColor(FLinearColor(0.84f, 0.95f, 1.0f));
+	FishDaylight->SetLightColor(FLinearColor(0.94f, 0.99f, 1.0f));
 	FishDaylight->SetIntensity(0.0f);
 	FishDaylight->SetCastShadows(false);
 	FishDaylight->SetVolumetricScatteringIntensity(0.0f);
@@ -137,6 +137,7 @@ void AShelfLife::BuildSchools()
 {
 	FRandomStream Rng(44771);
 	Batches.SetNum(SpeciesCount);
+	FishMIDs.SetNum(SpeciesCount);
 	BatchTransforms.SetNum(SpeciesCount);
 	MeshYawOffsets.SetNumZeroed(SpeciesCount);
 	for (int32 S=0; S<SpeciesCount; ++S)
@@ -157,6 +158,20 @@ void AShelfLife::BuildSchools()
 		Batch->SetBoundsScale(1.25f);
 		Batch->RegisterComponent();
 		Batches[S]=Batch;
+		UMaterialInterface* FishBase=Mesh->GetMaterial(0);
+		if (!bUseGpuFishBend && FishColorFallbacks.IsValidIndex(S) && FishColorFallbacks[S])
+			FishBase=FishColorFallbacks[S].Get();
+		if (FishBase)
+		{
+			FishMIDs[S]=Batch->CreateDynamicMaterialInstance(0,FishBase);
+			if (FishMIDs[S])
+			{
+				for (int32 Slot=1;Slot<Mesh->GetStaticMaterials().Num();++Slot)
+					Batch->SetMaterial(Slot,FishMIDs[S].Get());
+				FishMIDs[S]->SetScalarParameterValue(TEXT("FishColorFill"),0.0f);
+			}
+			UE_LOG(LogTemp,Display,TEXT("Fish visual %d: %s"),S,*FishBase->GetPathName());
+		}
 		const FVector Size=Mesh->GetBoundingBox().GetSize();
 		const float Length=FMath::Max(1.0f, static_cast<float>(FMath::Max(Size.X,Size.Y)));
 		// Existing fish are authored with nose toward glTF -Z. The import
@@ -214,36 +229,47 @@ void AShelfLife::BuildRays()
 	Rays->SetCullDistances(11000,16000);
 	Rays->RegisterComponent();
 	RayMID=Rays->CreateDynamicMaterialInstance(0,SunRayMaterial.Get());
-	FRandomStream Rng(6029);
-	// Crossed feathered light sheets, world-anchored. Not real fog lights;
-	// additive intensity is bounded and disabled above water and at night.
-	TArray<FVector> RayHomes=HabitatCenters;
-	RayHomes.Append(FishReefHomes);
-	for (int32 H=0;H<RayHomes.Num();++H)
-	{
-		const int32 Count=H<4?5:(H<HabitatCenters.Num()?3:2);
-		for (int32 I=0; I<Count; ++I)
+	// Fixed pool of crossed cards. Reposition only when the diver enters another
+	// world-space grid cell; each shaft has a stable seeded location.
+	for (int32 I=0;I<98;++I)
+		Rays->AddInstance(FTransform(FQuat::Identity,FVector::ZeroVector,FVector::ZeroVector),true);
+	Rays->SetVisibility(false);
+}
+
+void AShelfLife::UpdateRayField(const FVector& Observer)
+{
+	if (!Rays) return;
+	constexpr double CellSize=950.0;
+	const FIntPoint Center(FMath::FloorToInt(Observer.X/CellSize),FMath::FloorToInt(Observer.Y/CellSize));
+	if (Center==LastRayCell) return;
+	LastRayCell=Center;
+	TArray<FTransform> Cards;
+	Cards.Reserve(98);
+	for (int32 X=-3;X<=3;++X)
+		for (int32 Y=-3;Y<=3;++Y)
 		{
-			FVector Top=RayHomes[H]+FVector(Rng.FRandRange(-1300,1300),Rng.FRandRange(-1300,1300),0);
-			Top.Z=-140;
-			FVector Bottom=Top+FVector(420,-280,-2000);
+			const FIntPoint Cell=Center+FIntPoint(X,Y);
+			FRandomStream Rng(static_cast<int32>(GetTypeHash(Cell)^6029u));
+			const FVector Top((Cell.X+Rng.FRandRange(.15f,.85f))*CellSize,
+				(Cell.Y+Rng.FRandRange(.15f,.85f))*CellSize,-70.0);
+			FVector Bottom=Top+FVector(540,-310,-3400);
 			float Z=0;
-			if (!FloorHeight(Bottom,Z) || Z>-450 || Z<-4500) continue;
-			Bottom.Z=Z+80;
-			const FVector D=Bottom-Top;
-			const FVector Axis=D.GetSafeNormal();
-			const float Length=static_cast<float>(D.Size());
-			const float Width=Rng.FRandRange(170,410);
+			const bool bFloor=FloorHeight(Bottom,Z);
+			const bool bWet=!bFloor || Z<-450;
+			if (bFloor) Bottom.Z=FMath::Max(static_cast<double>(Z)+75.0,-4200.0);
+			const FVector Axis=(Bottom-Top).GetSafeNormal();
+			const float Length=static_cast<float>(FVector::Dist(Top,Bottom));
+			const float Width=Rng.FRandRange(140,350);
 			for (int32 Side=0;Side<2;++Side)
 			{
 				const FVector Ref=Side==0?FVector(1,0,0):FVector(0,1,0);
 				const FVector Right=(Ref-Axis*FVector::DotProduct(Ref,Axis)).GetSafeNormal();
 				const FQuat Rot=FRotationMatrix::MakeFromXY(Right,Axis).ToQuat();
-				Rays->AddInstance(FTransform(Rot,(Top+Bottom)*.5,FVector(Width/100.0f,Length/100.0f,1)),true);
+				Cards.Add(FTransform(Rot,(Top+Bottom)*.5,
+					bWet?FVector(Width/100.0f,Length/100.0f,1):FVector::ZeroVector));
 			}
 		}
-	}
-	Rays->SetVisibility(false);
+	Rays->BatchUpdateInstancesTransforms(0,Cards,true,true,true);
 }
 
 void AShelfLife::BuildMarineSnow()
@@ -380,14 +406,17 @@ void AShelfLife::UpdateLight(float Daylight, float Depth, bool bSubmerged)
 {
 	const float Fade=1.0f-FMath::SmoothStep(22.0f,48.0f,Depth);
 	const float Immersion=FMath::SmoothStep(0.3f,2.0f,Depth);
-	const float Strength=FMath::Clamp(RayStrength,0.0f,0.25f)*Daylight*Fade*Immersion*(0.95f+0.05f*FMath::Sin(SimTime*.72f));
+	const float Strength=FMath::Clamp(RayStrength,0.0f,0.42f)*Daylight*Fade*Immersion*(0.95f+0.05f*FMath::Sin(SimTime*.72f));
 	if (RayMID)
 	{
 		RayMID->SetScalarParameterValue(TEXT("RayStrength"),Strength);
 		Rays->SetVisibility(bSubmerged && Strength>.002f);
 	}
 	if (FishDaylight)
-		FishDaylight->SetIntensity(bSubmerged ? 10.0f*Daylight*Fade*Immersion : 0.0f);
+		FishDaylight->SetIntensity(bSubmerged ? 8.0f*Daylight*Fade*Immersion : 0.0f);
+	const float ColorFill=bSubmerged ? .065f*Daylight*Fade*Immersion : 0.0f;
+	for (const auto& MID:FishMIDs)
+		if (MID) MID->SetScalarParameterValue(TEXT("FishColorFill"),ColorFill);
 }
 
 void AShelfLife::Tick(float DeltaSeconds)
@@ -406,6 +435,7 @@ void AShelfLife::Tick(float DeltaSeconds)
 		UpdateMarineSnow(Observer,false);
 		return;
 	}
+	UpdateRayField(Observer);
 	constexpr float Step=.10f;
 	Accumulator+=FMath::Min(DeltaSeconds,.25f);
 	if (Accumulator>=Step)

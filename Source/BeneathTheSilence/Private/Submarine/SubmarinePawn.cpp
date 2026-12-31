@@ -1045,6 +1045,14 @@ void ASubmarinePawn::UpdateUnderwaterOpticsAndAudio(float DeltaTime)
 		Daylight *= FMath::Lerp(0.45f, 1.0f, FMath::SmoothStep(2.0f, 24.0f, Ship->GetSunElevationDeg()));
 	}
 	UpdateShallowSunFill(LastWaterSurfaceZCm, Daylight);
+	// Deep-sea searchlights are sized for black water. In sunlit shallows,
+	// their old full intensity blew nearby fish out to white.
+	const float ShallowBright = bUnderwaterNow ? Daylight*(1.0f-FMath::SmoothStep(18.0f,52.0f,CurrentDepthM)) : 0.0f;
+	const float TargetLamp = 220000.0f*FMath::Lerp(1.0f,0.003f,FMath::SmoothStep(0.25f,0.72f,ShallowBright));
+	for (USpotLightComponent* Lamp : {PortFloodlight.Get(),StarboardFloodlight.Get()})
+	{
+		if (Lamp) Lamp->SetIntensity(FMath::FInterpTo(Lamp->Intensity,TargetLamp,DeltaTime,4.0f));
+	}
 	if (WaterOpticsMaterial)
 	{
 		WaterOpticsMaterial->SetScalarParameterValue(TEXT("WaterStrength"),bUnderwaterNow?Immersion:0.0f);
@@ -1056,7 +1064,7 @@ void ASubmarinePawn::UpdateUnderwaterOpticsAndAudio(float DeltaTime)
 		const float CameraDepthFade = 1.0f - FMath::SmoothStep(22.0f, 75.0f, CurrentDepthM);
 		// Keep the artist's 0–6 control, but map it to a bounded ambient
 		// term rather than letting the floor become a giant light emitter.
-		const float SafeAmbient = FMath::Clamp(ShelfDaylightStrength * 0.075f, 0.0f, 0.45f);
+		const float SafeAmbient = FMath::Clamp(ShelfDaylightStrength * 0.105f, 0.0f, 0.58f);
 		ShelfMaterial->SetScalarParameterValue(TEXT("ShelfDaylight"), SafeAmbient * Daylight * CameraDepthFade * Immersion);
 	}
 
@@ -1079,10 +1087,10 @@ void ASubmarinePawn::UpdateUnderwaterOpticsAndAudio(float DeltaTime)
 			// Color is inscattering, not an opaque blue tint on the window.
 			const FLinearColor ShallowTurquoise = FMath::Lerp(
 				FLinearColor(0.012f, 0.045f, 0.075f),
-				FLinearColor(0.032f, 0.24f, 0.29f), Daylight);
+				FLinearColor(0.025f, 0.23f, 0.34f), Daylight);
 			const FLinearColor DeepAbyssBlue(0.004f, 0.012f, 0.027f);
 			const FLinearColor UnderwaterFogColor = FMath::Lerp(ShallowTurquoise, DeepAbyssBlue, DepthT);
-			const float ShallowDensity = WaterOpticsMaterial ? FMath::Lerp(0.025f,0.012f,Daylight) : FMath::Lerp(0.065f,0.038f,Daylight);
+			const float ShallowDensity = WaterOpticsMaterial ? FMath::Lerp(0.022f,0.006f,Daylight) : FMath::Lerp(0.065f,0.038f,Daylight);
 			const float UnderwaterDensity = FMath::Lerp(ShallowDensity, 0.085f, DepthT);
 
 			for (TActorIterator<AExponentialHeightFog> It(World); It; ++It)

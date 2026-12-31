@@ -31,10 +31,10 @@ def beam_texture(folder):
     pixels=bytearray()
     for j in range(n):
         v=j/(n-1)
-        end=math.sin(math.pi*v)**0.85
+        end=math.sin(math.pi*v)**0.60
         for i in range(n):
             u=i/(n-1)
-            width=0.20+0.18*v
+            width=0.16+0.25*v
             center=0.5+0.035*math.sin(v*8)
             x=(u-center)/width
             side=math.exp(-x*x*2.0)
@@ -51,7 +51,7 @@ def sun_material(folder):
     tex=import_asset(beam_texture(folder),DEST+"/Lighting",unreal.Texture2D)
     tex.set_editor_property("srgb",False)
     unreal.EditorAssetLibrary.save_loaded_asset(tex)
-    name="M_SoftUnderwaterSunRay"
+    name="M_TropicalSunRay"
     path=DEST+"/Lighting/"+name
     assets=unreal.EditorAssetLibrary
     mat=assets.load_asset(path) if assets.does_asset_exist(path) else None
@@ -83,9 +83,20 @@ def sun_material(folder):
     wire(sample,"R",mult,"A")
     wire(strength,"",mult,"B")
     tint=node(unreal.MaterialExpressionConstant3Vector,-600,300)
-    tint.set_editor_property("constant",unreal.LinearColor(0.62,0.90,1.0,1.0))
+    tint.set_editor_property("constant",unreal.LinearColor(0.82,0.97,1.0,1.0))
+    pixel_depth=node(unreal.MaterialExpressionPixelDepth,-1250,550)
+    distance=node(unreal.MaterialExpressionCustom,-900,550)
+    distance.set_editor_property("output_type",unreal.CustomMaterialOutputType.CMOT_FLOAT1)
+    arg=unreal.CustomInput()
+    arg.set_editor_property("input_name","D")
+    distance.set_editor_property("inputs",[arg])
+    distance.set_editor_property("code","return smoothstep(120.0,450.0,D)*(1.0-smoothstep(1900.0,3200.0,D));")
+    wire(pixel_depth,"",distance,"D")
+    feather=node(unreal.MaterialExpressionMultiply,-430,100)
+    wire(mult,"",feather,"A")
+    wire(distance,"",feather,"B")
     tinted=node(unreal.MaterialExpressionMultiply,-300,0)
-    wire(mult,"",tinted,"A")
+    wire(feather,"",tinted,"A")
     wire(tint,"",tinted,"B")
     opacity=node(unreal.MaterialExpressionConstant,-300,300)
     opacity.set_editor_property("r",1.0)
@@ -113,11 +124,13 @@ def install_life():
     if not cls:
         raise RuntimeError("ShelfLife C++ class unavailable. Close Unreal and rebuild the editor first.")
     meshes=[]
+    fallbacks=[]
     for index,name in enumerate(NAMES):
         path=PROJECT/"RawAssets"/"Models"/"Fish"/(name+".glb")
         mesh=import_asset(path,DEST+"/Fish/"+name,unreal.StaticMesh)
         log("Imported "+name+" bounds "+str(mesh.get_bounding_box()))
         material_for(name,mesh,path,PROJECT/"Saved"/"FishSwimBuild",index)
+        fallbacks.append(material_for(name,mesh,path,PROJECT/"Saved"/"FishSwimBuild",index,animate=False,assign=False))
         meshes.append(mesh)
     folder=PROJECT/"Saved"/"ShelfLifeBuild"
     folder.mkdir(parents=True,exist_ok=True)
@@ -135,7 +148,8 @@ def install_life():
         actor.set_actor_label("Shelf Life - Fish Schools and Sunlight")
         actor.set_editor_property("tags",[LIFE_TAG])
         actor.set_editor_property("fish_meshes",meshes)
-        actor.set_editor_property("ray_strength",.18)
+        actor.set_editor_property("ray_strength",.34)
+        actor.set_editor_property("fish_color_fallbacks",fallbacks)
         if rays:
             actor.set_editor_property("sun_ray_material",rays)
     except Exception:

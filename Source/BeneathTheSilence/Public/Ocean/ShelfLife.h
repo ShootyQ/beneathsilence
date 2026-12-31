@@ -25,11 +25,18 @@ public:
 	UPROPERTY(EditAnywhere, Category="Shelf Life")
 	TArray<TObjectPtr<UStaticMesh>> FishMeshes;
 
+	// Simple color-only materials provide an editor-selectable diagnostic fallback.
+	UPROPERTY(EditAnywhere, Category="Shelf Life")
+	TArray<TObjectPtr<UMaterialInterface>> FishColorFallbacks;
+
+	UPROPERTY(EditAnywhere, Category="Shelf Life")
+	bool bUseGpuFishBend = true;
+
 	UPROPERTY(EditAnywhere, Category="Shelf Life")
 	TObjectPtr<UMaterialInterface> SunRayMaterial;
 
-	UPROPERTY(EditAnywhere, Category="Shelf Life", meta=(ClampMin="0.0", ClampMax="0.25"))
-	float RayStrength = 0.18f;
+	UPROPERTY(EditAnywhere, Category="Shelf Life", meta=(ClampMin="0.0", ClampMax="0.42"))
+	float RayStrength = 0.34f;
 
 protected:
 	virtual void BeginPlay() override;
@@ -63,6 +70,9 @@ private:
 	TObjectPtr<UInstancedStaticMeshComponent> MarineSnow;
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> RayMID;
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UMaterialInstanceDynamic>> FishMIDs;
+	FIntPoint LastRayCell = FIntPoint(MAX_int32, MAX_int32);
 	UPROPERTY(VisibleAnywhere)
 	TObjectPtr<UDirectionalLightComponent> FishDaylight;
 	UPROPERTY(Transient)
@@ -80,6 +90,7 @@ private:
 	bool FloorHeight(const FVector& At, float& Z) const;
 	void BuildSchools();
 	void BuildRays();
+	void UpdateRayField(const FVector& Observer);
 	void BuildMarineSnow();
 	void UpdateMarineSnow(const FVector& Observer, bool bSubmerged);
 	void Simulate(float Dt, const FVector& Observer, bool bSubmerged);
