@@ -318,7 +318,7 @@ void ASubmarinePawn::LoadCockpitAssets()
 	if (CabinLoop)
 	{
 		CabinAmbienceAudio->SetSound(CabinLoop);
-		CabinAmbienceAudio->SetVolumeMultiplier(0.45f);
+		CabinAmbienceAudio->SetVolumeMultiplier(0.50f);
 		CabinAmbienceAudio->Play();
 	}
 
@@ -332,13 +332,6 @@ void ASubmarinePawn::LoadCockpitAssets()
 		{
 			EngineAudio->Play();
 		}
-	}
-
-	if (USoundBase* UnderwaterLoop = LoadObject<USoundBase>(nullptr, TEXT("/Game/Assets/Audio/Abyss/underwater_ambience_loop.underwater_ambience_loop"), nullptr, LOAD_NoWarn))
-	{
-		UnderwaterAmbienceAudio->SetSound(UnderwaterLoop);
-		UnderwaterAmbienceAudio->SetVolumeMultiplier(0.02f);
-		UnderwaterAmbienceAudio->Play();
 	}
 }
 
@@ -383,10 +376,6 @@ void ASubmarinePawn::BeginSternLaunch(AResearchShip* InMotherShip, const FVector
 		EngineAudio->SetVolumeMultiplier(0.42f);
 		EngineAudio->SetPitchMultiplier(0.90f);
 		EngineAudio->Play();
-	}
-	if (UnderwaterAmbienceAudio && UnderwaterAmbienceAudio->Sound && !UnderwaterAmbienceAudio->IsPlaying())
-	{
-		UnderwaterAmbienceAudio->Play();
 	}
 }
 
@@ -1334,17 +1323,8 @@ void ASubmarinePawn::UpdateUnderwaterOpticsAndAudio(float DeltaTime)
 	// Cabin interior ambience stays active and subtly rises when the diesel motor is killed
 	if (CabinAmbienceAudio && CabinAmbienceAudio->IsPlaying())
 	{
-		const float TargetCabinVol = FMath::Lerp(0.62f, 0.45f, EngineSpin);
+		const float TargetCabinVol = FMath::Lerp(0.68f, 0.50f, EngineSpin);
 		CabinAmbienceAudio->SetVolumeMultiplier(FMath::FInterpTo(CabinAmbienceAudio->VolumeMultiplier, TargetCabinVol, DeltaTime, 2.5f));
-	}
-
-	// Audio crossfade across the waterline + subtle depth pitch drop
-	if (UnderwaterAmbienceAudio && UnderwaterAmbienceAudio->IsPlaying())
-	{
-		const float SubBlend = FMath::Clamp((CurrentDepthM - 0.1f) / 2.2f, 0.0f, 1.0f);
-		const float DepthPitch = FMath::Lerp(1.0f, 0.78f, FMath::Clamp(CurrentDepthM / 110.0f, 0.0f, 1.0f));
-		UnderwaterAmbienceAudio->SetVolumeMultiplier(FMath::FInterpTo(UnderwaterAmbienceAudio->VolumeMultiplier, FMath::Lerp(0.02f, 0.78f, SubBlend), DeltaTime, 3.0f));
-		UnderwaterAmbienceAudio->SetPitchMultiplier(FMath::FInterpTo(UnderwaterAmbienceAudio->PitchMultiplier, DepthPitch, DeltaTime, 2.0f));
 	}
 
 	// Dynamic depth-graded underwater fog optics (restores surface weather cleanly on breach!)
