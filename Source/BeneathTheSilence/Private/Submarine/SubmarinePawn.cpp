@@ -318,7 +318,7 @@ void ASubmarinePawn::LoadCockpitAssets()
 	if (CabinLoop)
 	{
 		CabinAmbienceAudio->SetSound(CabinLoop);
-		CabinAmbienceAudio->SetVolumeMultiplier(0.50f);
+		CabinAmbienceAudio->SetVolumeMultiplier(0.55f);
 		CabinAmbienceAudio->Play();
 	}
 
@@ -326,7 +326,7 @@ void ASubmarinePawn::LoadCockpitAssets()
 	if (EngineLoopSound && EngineAudio)
 	{
 		EngineAudio->SetSound(EngineLoopSound);
-		EngineAudio->SetVolumeMultiplier(0.42f);
+		EngineAudio->SetVolumeMultiplier(0.36f);
 		EngineAudio->SetPitchMultiplier(0.90f);
 		if (bEngineRunning)
 		{
@@ -373,7 +373,7 @@ void ASubmarinePawn::BeginSternLaunch(AResearchShip* InMotherShip, const FVector
 	}
 	if (EngineAudio && EngineLoopSound && bEngineRunning && !EngineAudio->IsPlaying())
 	{
-		EngineAudio->SetVolumeMultiplier(0.42f);
+		EngineAudio->SetVolumeMultiplier(0.36f);
 		EngineAudio->SetPitchMultiplier(0.90f);
 		EngineAudio->Play();
 	}
@@ -1300,7 +1300,7 @@ void ASubmarinePawn::UpdateUnderwaterOpticsAndAudio(float DeltaTime)
 				? FMath::Max3(FMath::Abs(ForwardInputFrame), FMath::Abs(VerticalInputFrame) * 0.65f, IsMouseDriveHeld() ? 0.65f : 0.0f)
 				: 0.0f;
 			const float ThrottleLoad = FMath::Clamp(FMath::Max(SpeedRatio, InputLoad * (bBoostHeld ? 1.25f : 0.85f)), 0.0f, 1.35f);
-			const float TargetEngineVol = FMath::Lerp(0.42f, 0.72f, FMath::Clamp(ThrottleLoad, 0.0f, 1.0f)) * EngineSpin;
+			const float TargetEngineVol = FMath::Lerp(0.36f, 0.61f, FMath::Clamp(ThrottleLoad, 0.0f, 1.0f)) * EngineSpin;
 			const float TargetEnginePitch = FMath::Lerp(0.90f, 1.24f, FMath::Clamp(ThrottleLoad / 1.2f, 0.0f, 1.0f)) * FMath::Lerp(0.55f, 1.0f, EngineSpin);
 
 			EngineAudio->SetVolumeMultiplier(FMath::FInterpTo(EngineAudio->VolumeMultiplier, TargetEngineVol, DeltaTime, 5.0f));
@@ -1323,7 +1323,7 @@ void ASubmarinePawn::UpdateUnderwaterOpticsAndAudio(float DeltaTime)
 	// Cabin interior ambience stays active and subtly rises when the diesel motor is killed
 	if (CabinAmbienceAudio && CabinAmbienceAudio->IsPlaying())
 	{
-		const float TargetCabinVol = FMath::Lerp(0.68f, 0.50f, EngineSpin);
+		const float TargetCabinVol = FMath::Lerp(0.75f, 0.55f, EngineSpin);
 		CabinAmbienceAudio->SetVolumeMultiplier(FMath::FInterpTo(CabinAmbienceAudio->VolumeMultiplier, TargetCabinVol, DeltaTime, 2.5f));
 	}
 

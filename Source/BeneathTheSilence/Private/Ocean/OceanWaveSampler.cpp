@@ -6,6 +6,7 @@
 #include "WaterBodyComponent.h"
 #include "WaterSubsystem.h"
 #include "WaterWaves.h"
+#include "UObject/UnrealType.h"
 
 namespace BeneathOceanDetail
 {
@@ -156,23 +157,24 @@ namespace BeneathOceanDetail
 
 FOceanWaveSampler::FSeaStateSpec FOceanWaveSampler::GetSeaStateSpec(EOceanSeaState SeaState)
 {
-	// Wavelengths & amplitudes in Unreal centimeters (100 cm = 1 m)
+	// Wavelengths & amplitudes in Unreal centimeters (100 cm = 1 m).
+	// Tuned with AmplitudeFalloff=1.35 so visual crest-to-trough height matches ApproxSigHeightM.
 	switch (SeaState)
 	{
 	case EOceanSeaState::GlassyCalm:
-		return { 6,  900.0f,  4200.0f,   2.5f,   11.0f, 0.14f, 0.10f, 45.0f, 0.28f };
+		return { 6,   850.0f,  3400.0f,   3.0f,   14.0f, 0.22f, 0.16f, 45.0f, 0.28f };
 	case EOceanSeaState::GentleBreeze:
-		return { 8, 1200.0f,  6200.0f,   6.0f,   32.0f, 0.26f, 0.18f, 42.0f, 0.80f };
+		return { 8,  1000.0f,  4600.0f,  10.0f,   40.0f, 0.38f, 0.28f, 42.0f, 0.80f };
 	case EOceanSeaState::OpenOcean:
-		return { 10, 1500.0f, 8800.0f,  12.0f,   66.0f, 0.40f, 0.28f, 38.0f, 1.65f };
+		return { 10, 1150.0f,  6000.0f,  20.0f,   82.0f, 0.56f, 0.44f, 38.0f, 1.65f };
 	case EOceanSeaState::RoughSeas:
-		return { 12, 1800.0f, 11800.0f, 20.0f,  118.0f, 0.54f, 0.38f, 35.0f, 2.85f };
+		return { 12, 1400.0f,  8400.0f,  32.0f,  138.0f, 0.68f, 0.54f, 35.0f, 2.85f };
 	case EOceanSeaState::AtlanticGale:
-		return { 14, 2100.0f, 15200.0f, 30.0f,  188.0f, 0.68f, 0.48f, 32.0f, 4.45f };
+		return { 14, 1750.0f, 11500.0f,  45.0f,  210.0f, 0.78f, 0.62f, 32.0f, 4.45f };
 	case EOceanSeaState::RogueStorm:
-		return { 16, 2400.0f, 19500.0f, 42.0f,  265.0f, 0.80f, 0.56f, 28.0f, 6.20f };
+		return { 16, 2100.0f, 15200.0f,  60.0f,  295.0f, 0.86f, 0.70f, 28.0f, 6.20f };
 	default:
-		return { 10, 1500.0f, 8800.0f,  12.0f,   66.0f, 0.40f, 0.28f, 38.0f, 1.65f };
+		return { 10, 1150.0f,  6000.0f,  20.0f,   82.0f, 0.56f, 0.44f, 38.0f, 1.65f };
 	}
 }
 
@@ -212,6 +214,13 @@ bool FOceanWaveSampler::ApplyLiveOceanWaves(UWorld* World, const FOceanWaveParam
 	if (!OceanComp)
 	{
 		return false;
+	}
+
+	// Lower wave shoreline attenuation depth from 20.48m to 3.2m so coastal shelf waters (5–20m)
+	// display full-height swells that match the ship's buoyancy physics instead of looking flat.
+	if (FNumericProperty* MaskProp = CastField<FNumericProperty>(OceanComp->GetClass()->FindPropertyByName(TEXT("TargetWaveMaskDepth"))))
+	{
+		MaskProp->SetFloatingPointPropertyValue(MaskProp->ContainerPtrToValuePtr<void>(OceanComp), 320.0);
 	}
 
 	AWaterBody* OceanActor = Cast<AWaterBody>(OceanComp->GetOwner());
@@ -259,10 +268,10 @@ bool FOceanWaveSampler::ApplyLiveOceanWaves(UWorld* World, const FOceanWaveParam
 	SimpleGen->Randomness = 0.35f;
 	SimpleGen->MinWavelength = Spec.MinWavelengthCm;
 	SimpleGen->MaxWavelength = Spec.MaxWavelengthCm;
-	SimpleGen->WavelengthFalloff = 2.0f;
+	SimpleGen->WavelengthFalloff = 1.55f;
 	SimpleGen->MinAmplitude = Spec.MinAmplitudeCm * AmpScale;
 	SimpleGen->MaxAmplitude = Spec.MaxAmplitudeCm * AmpScale;
-	SimpleGen->AmplitudeFalloff = 2.0f;
+	SimpleGen->AmplitudeFalloff = 1.35f;
 	SimpleGen->WindAngleDeg = Params.WindDirectionDeg;
 	SimpleGen->DirectionAngularSpreadDeg = Spec.AngularSpreadDeg;
 	SimpleGen->SmallWaveSteepness = FMath::Clamp(Spec.SmallSteepness * SteepScale, 0.05f, 0.92f);

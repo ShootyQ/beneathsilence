@@ -676,17 +676,17 @@ void AResearchShip::StepRigidBodyHydrodynamics(float SubDt)
 	const float MassKg = FMath::Clamp(VesselMassTonnes, 100.0f, 1500.0f) * 1000.0f;
 	const float RefMassKg = ReferenceDisplacementTonnes * 1000.0f;
 
-	// Heavy 380-ton steel vessel rotational inertia (ponderous 5-6 s roll period instead of toy-boat snap).
-	const float InertiaRoll = MassKg * (HullBeamM * HullBeamM + HullDepthM * HullDepthM) / 12.0f * 2.15f;
-	const float InertiaPitch = MassKg * (HullLengthM * HullLengthM + HullDepthM * HullDepthM) / 12.0f * 2.25f;
-	const float InertiaYaw = MassKg * (HullLengthM * HullLengthM + HullBeamM * HullBeamM) / 12.0f * 1.65f;
+	// Heavy 380-ton steel vessel rotational inertia (slow, dignified 6-8 s roll/pitch period).
+	const float InertiaRoll = MassKg * (HullBeamM * HullBeamM + HullDepthM * HullDepthM) / 12.0f * 2.85f;
+	const float InertiaPitch = MassKg * (HullLengthM * HullLengthM + HullDepthM * HullDepthM) / 12.0f * 2.95f;
+	const float InertiaYaw = MassKg * (HullLengthM * HullLengthM + HullBeamM * HullBeamM) / 12.0f * 1.75f;
 
-	const FVector CoGLocalM(0.0f, 0.0f, -1.55f * FMath::Clamp(KeelStability, 0.35f, 2.5f));
+	const FVector CoGLocalM(0.0f, 0.0f, -1.65f * FMath::Clamp(KeelStability, 0.35f, 2.5f));
 
 	FVector TotalForceWorld(0.0f, 0.0f, -MassKg * GravityMS2);
 	FVector TotalTorqueLocal = FVector::ZeroVector;
 
-	const float FullHullBuoyancyN = RefMassKg * GravityMS2 * 2.15f;
+	const float FullHullBuoyancyN = RefMassKg * GravityMS2 * 1.85f;
 
 	float SubmergedWeightSum = 0.0f;
 	bool bAnyWaterPlugin = false;
@@ -707,7 +707,7 @@ void AResearchShip::StepRigidBodyHydrodynamics(float SubDt)
 			continue;
 		}
 
-		const float SubFraction = FMath::Clamp(SubmersionM / FMath::Max(Cell.CellDepthM, 0.5f), 0.0f, 1.45f);
+		const float SubFraction = FMath::Clamp(SubmersionM / FMath::Max(Cell.CellDepthM, 0.5f), 0.0f, 1.18f);
 		SubmergedWeightSum += Cell.VolumeWeight * FMath::Min(SubFraction, 1.0f);
 
 		const float BuoyancyN = FullHullBuoyancyN * Cell.VolumeWeight * SubFraction;
@@ -727,10 +727,11 @@ void AResearchShip::StepRigidBodyHydrodynamics(float SubDt)
 
 		const float DragScale = Cell.VolumeWeight * FMath::Clamp(SubFraction, 0.15f, 1.25f) * (MassKg / RefMassKg);
 		const float DragX = -(24000.0f * LocalPointVel.X + 4600.0f * LocalPointVel.X * FMath::Abs(LocalPointVel.X)) * DragScale;
-		const float DragY = -(195000.0f * LocalPointVel.Y + 42000.0f * LocalPointVel.Y * FMath::Abs(LocalPointVel.Y)) * DragScale;
+		const float DragY = -(210000.0f * LocalPointVel.Y + 46000.0f * LocalPointVel.Y * FMath::Abs(LocalPointVel.Y)) * DragScale;
 
-		const float SlamBoost = (LocalPointVel.Z < 0.0f) ? 1.45f : 1.0f;
-		const float DragZ = -(210000.0f * LocalPointVel.Z + 52000.0f * LocalPointVel.Z * FMath::Abs(LocalPointVel.Z)) * DragScale * SlamBoost;
+		// Strong hydrodynamic heave damping (entrained water + flat-bottom steel hull).
+		const float SlamBoost = (LocalPointVel.Z < 0.0f) ? 1.55f : 1.0f;
+		const float DragZ = -(460000.0f * LocalPointVel.Z + 110000.0f * LocalPointVel.Z * FMath::Abs(LocalPointVel.Z)) * DragScale * SlamBoost;
 
 		CellForceWorld += ShipQuat.RotateVector(FVector(DragX, DragY, DragZ));
 		TotalForceWorld += CellForceWorld;
@@ -761,9 +762,10 @@ void AResearchShip::StepRigidBodyHydrodynamics(float SubDt)
 	const float PitchTiltSin = FMath::Clamp(LocalUpOfWorld.X, -1.0f, 1.0f);
 	const float RightingScale = MassKg * GravityMS2 * FMath::Clamp(KeelStability, 0.35f, 2.5f);
 
-	TotalTorqueLocal.X += -RollTiltSin * RightingScale * 1.85f - AngularVelLocalRad.X * InertiaRoll * 1.15f;
-	TotalTorqueLocal.Y += -PitchTiltSin * RightingScale * 3.20f - AngularVelLocalRad.Y * InertiaPitch * 1.32f;
-	TotalTorqueLocal.Z += -AngularVelLocalRad.Z * InertiaYaw * 1.65f;
+	// Bilge-keel roll/pitch damping prevents cork-like snapping while preserving heavy ocean swell motion.
+	TotalTorqueLocal.X += -RollTiltSin * RightingScale * 1.65f - AngularVelLocalRad.X * InertiaRoll * 2.15f;
+	TotalTorqueLocal.Y += -PitchTiltSin * RightingScale * 2.80f - AngularVelLocalRad.Y * InertiaPitch * 2.35f;
+	TotalTorqueLocal.Z += -AngularVelLocalRad.Z * InertiaYaw * 1.75f;
 
 	const float ThrustN = (Throttle >= 0.0f)
 		? (Throttle * MaxAheadThrustKN * 1000.0f)
@@ -783,15 +785,17 @@ void AResearchShip::StepRigidBodyHydrodynamics(float SubDt)
 	TotalTorqueLocal.Z += Rudder * SteerSign * TurnAuthority * (MassKg * 26.0f);
 	TotalTorqueLocal.X += -Rudder * FMath::Clamp(FlowSpeed / 8.0f, 0.0f, 1.0f) * (MassKg * 6.5f);
 
-	const FVector LinearAcc = TotalForceWorld / MassKg;
+	FVector LinearAcc = TotalForceWorld / MassKg;
+	// Vertical added mass (entrained water beneath a 38m steel hull resists rapid bobbing).
+	LinearAcc.Z /= 1.85f;
 	LinearVelMS += LinearAcc * SubDt;
 	LinearVelMS.X = FMath::Clamp(LinearVelMS.X, -22.0f, 22.0f);
 	LinearVelMS.Y = FMath::Clamp(LinearVelMS.Y, -22.0f, 22.0f);
-	LinearVelMS.Z = FMath::Clamp(LinearVelMS.Z, -14.0f, 14.0f);
+	LinearVelMS.Z = FMath::Clamp(LinearVelMS.Z, -10.0f, 10.0f);
 	ShipPosM += LinearVelMS * SubDt;
 
-	AngularVelLocalRad.X = FMath::Clamp(AngularVelLocalRad.X + (TotalTorqueLocal.X / InertiaRoll) * SubDt, -1.6f, 1.6f);
-	AngularVelLocalRad.Y = FMath::Clamp(AngularVelLocalRad.Y + (TotalTorqueLocal.Y / InertiaPitch) * SubDt, -1.2f, 1.2f);
+	AngularVelLocalRad.X = FMath::Clamp(AngularVelLocalRad.X + (TotalTorqueLocal.X / InertiaRoll) * SubDt, -1.1f, 1.1f);
+	AngularVelLocalRad.Y = FMath::Clamp(AngularVelLocalRad.Y + (TotalTorqueLocal.Y / InertiaPitch) * SubDt, -0.85f, 0.85f);
 	AngularVelLocalRad.Z = FMath::Clamp(AngularVelLocalRad.Z + (TotalTorqueLocal.Z / InertiaYaw) * SubDt, -1.0f, 1.0f);
 
 	const FVector DeltaAngleLocal = AngularVelLocalRad * SubDt;
